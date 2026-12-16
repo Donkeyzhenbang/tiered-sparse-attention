@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tiered-sparse-attention"
+version = "0.1.0"
+description = "Bounded GPU staging for sparse multi-query attention over pinned host KV"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.5"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["tiered_attn"]
+
+[tool.setuptools.package-data]
+tiered_attn = ["kernels.cu"]

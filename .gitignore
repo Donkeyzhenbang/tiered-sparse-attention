@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.so
+*.egg-info/
+.env
+.venv/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+*.nsys-rep
+*.sqlite
