@@ -1,3 +1,3 @@
-from .runtime import TieredAttention
+from .runtime import TieredAttention, TieredMLA
 
-__all__ = ["TieredAttention"]
+__all__ = ["TieredAttention", "TieredMLA"]

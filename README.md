@@ -47,7 +47,18 @@ assert plan.stats.tolist() == [4, 5, 2, 0]
 2. **Admit.** For a row selected f times, direct mode requests the row f × ceil(H/G) times because each group of G heads shares a tile. The default G rounds H up to a power of two and clamps it to [8, 64]. Pass `group_heads=8` to reproduce the original grouping. Staging requests it once. A frequency histogram and descending scan assign slots to the rows with the largest positive savings. Ties use atomic reservation. This model counts logical row reads. Cache effects, bus transactions and selection overhead can change the measured latency.
 3. **Gather and attend.** Remap IDs in their original order. A warp gathers each admitted row. A single-stream split attention kernel selects GPU, staged or mapped host addresses, shares tiles across heads and computes online softmax in FP32. A final reduction merges 128-reference splits. Overflow of the staging budget always falls back to direct reads.
 
-This prototype studies **within-step** reuse. The caller manages cross-step caching. It implements BF16 sparse MQA. DeepSeek compressed MLA layouts, integrated model serving, SSD/RDMA, backward and multi-GPU execution are outside this release.
+This prototype studies **within-step** reuse. The caller manages cross-step caching. It implements sparse MQA and compressed MLA decode. SSD/RDMA, backward and multi-GPU execution are outside this release.
+
+## DeepSeek MLA decode
+
+`TieredMLA(hot, cold, batch, heads, topk, budget, scale=layer_scale)` accepts contiguous post-RoPE cache rows. Pass the effective layer softmax scale, including any YaRN adjustment. The interface expects absorbed BF16 queries [B,H,576], with 512 latent and 64 rotary entries. The rotary component contributes to the logits only. The FP32 [B,H,512] result precedes the per-head value up-projection. The second result is natural-log LSE.
+
+| Row format | Hot and cold shape | Content |
+|---|---|---|
+| [V2-Lite](https://huggingface.co/deepseek-ai/DeepSeek-V2-Lite-Chat/blob/main/config.json) BF16 | [rows,576] | 512 latent + 64 rotary |
+| [V3.2 inline](https://github.com/flashinfer-ai/flashinfer/blob/main/tests/attention/sparse_mla_test_utils.py) uint8 | [rows,656] | 512 E4M3 bytes + four FP32 scales for groups of 128 + 64 BF16 rotary entries |
+
+The caller supplies logical selections as physical IDs. For dense MLA pass every valid position, with padding beyond the current length. For sparse decode use the model indexer's selections. Supported group sizes are 8, 16 and 32. The [CUDA implementation](tiered_attn/mla.cuh) shares staging, routing and reduction with the MQA path. [Tests](tests/test_mla.py) cover an expanded K/V projection, post-quantization reference, empty rows, changing graph inputs and 128 heads × 2,048 references. These checks use synthetic tensors. A model's indexer, tokenizer, quality and server behavior require separate evaluation.
 
 ## Cross-head reuse
 

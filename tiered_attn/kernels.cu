@@ -274,3 +274,5 @@ extern "C" int attention(Stream s, const BF* q, const BF* hot_kv, const BF* host
 #undef RUN
   return int(cudaGetLastError());
 }
+
+#include "mla.cuh"

@@ -18,4 +18,4 @@ test = ["pytest>=8"]
 packages = ["tiered_attn"]
 
 [tool.setuptools.package-data]
-tiered_attn = ["kernels.cu"]
+tiered_attn = ["kernels.cu","mla.cuh"]

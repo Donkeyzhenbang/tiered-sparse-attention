@@ -3,6 +3,7 @@
 import ctypes as ct
 import functools
 import hashlib
+import math
 import os
 from pathlib import Path
 import shutil
@@ -19,7 +20,12 @@ def _library(arch):
         raise RuntimeError("Put a matching CUDA toolkit's nvcc on PATH")
     src = Path(__file__).with_name("kernels.cu")
     version = subprocess.check_output([nvcc, "--version"])
-    key = hashlib.sha256(src.read_bytes() + version + arch.encode()).hexdigest()[:20]
+    key = hashlib.sha256(
+        src.read_bytes()
+        + src.with_name("mla.cuh").read_bytes()
+        + version
+        + arch.encode()
+    ).hexdigest()[:20]
     cache = Path(os.getenv("XDG_CACHE_HOME", Path.home() / ".cache")) / "tiered_attn"
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     so = cache / f"{key}.so"
@@ -47,6 +53,7 @@ def _library(arch):
     lib.mapped.argtypes = [ptr, ct.POINTER(ptr)]
     lib.plan.argtypes = [ptr] * 11 + [num] * 7
     lib.attention.argtypes = [ptr] * 10 + [num] * 8
+    lib.mla.argtypes = [ptr] * 10 + [num] * 8 + [ct.c_float]
     return lib
 
 
@@ -79,6 +86,18 @@ class TieredAttention:
     the pools, or mutate host memory while any GPU work may still read it.
     """
 
+    def _layout(self, hot, cold):
+        if (
+            hot.ndim != 3
+            or cold.ndim != 3
+            or not hot.is_cuda
+            or hot.size(2) not in (64, 128)
+        ):
+            raise ValueError("expected CUDA hot and CPU cold [rows,2,D], D=64 or 128")
+        self.qdim = d = hot.size(2)
+        self.scale = None
+        return d, (2, d), torch.bfloat16
+
     def __init__(
         self,
         hot,
@@ -100,17 +119,12 @@ class TieredAttention:
         if type(group_heads) is not int or group_heads not in (8, 16, 32, 64):
             raise ValueError("group_heads must be 8, 16, 32 or 64")
         self.group_heads = group_heads
-        if hot.ndim != 3 or cold.ndim != 3 or not hot.is_cuda:
-            raise ValueError(
-                "expected CUDA hot and CPU cold pools with shape [rows,2,D]"
-            )
-        d = hot.size(2)
-        if d not in (64, 128) or hot.size(0) + cold.size(0) >= 2**31 - 1:
-            raise ValueError(
-                "D must be 64 or 128 and the total row count must fit int32"
-            )
-        _validate(hot, (len(hot), 2, d), hot.device, torch.bfloat16)
-        _validate(cold, (len(cold), 2, d), torch.device("cpu"), torch.bfloat16)
+        d, row, dtype = self._layout(hot, cold)
+        self.width = math.prod(row) * hot.element_size() // 2
+        if len(hot) + len(cold) >= 2**31 - 1:
+            raise ValueError("total row count must fit int32")
+        _validate(hot, (len(hot), *row), hot.device, dtype)
+        _validate(cold, (len(cold), *row), torch.device("cpu"), dtype)
         if len(cold) and not cold.is_pinned():
             raise ValueError("cold pool must be pinned")
         if any(type(x) is not int for x in (batch, heads, topk, budget)):
@@ -148,7 +162,7 @@ class TieredAttention:
             return torch.empty(shape, dtype=dtype, device=self.device)
 
         self.table = 1 << (2 * n - 1).bit_length()
-        self.stage = alloc(budget, 2, d, dtype=torch.bfloat16)
+        self.stage = alloc(budget, *row, dtype=dtype)
         self.admitted = alloc(budget)
         self.stats = alloc(4)
         self.parts = alloc(
@@ -176,6 +190,9 @@ class TieredAttention:
             self.d,
             self.table,
             self.group_heads,
+            self.qdim,
+            self.scale,
+            self.width,
             self.budget,
             self.policy,
             self.device,
@@ -202,7 +219,7 @@ class TieredAttention:
             or self._storage() != self._initial_state
         ):
             raise ValueError("device, config or storage changed since plan creation")
-        _validate(q, (b, h, d), self.device, torch.bfloat16)
+        _validate(q, (b, h, self.qdim), self.device, torch.bfloat16)
         _validate(ids, (b, k), self.device, torch.int32)
         s = torch.cuda.current_stream().cuda_stream
         hot, cold = len(self.hot), len(self.cold)
@@ -232,31 +249,80 @@ class TieredAttention:
                     cold,
                     self.table,
                     self.budget,
-                    2 * d,
+                    self.width,
                     2 if h <= self.group_heads else 1,
                 )
             )
             route = self.tags
-        _check(
-            self.lib.attention(
-                s,
-                q.data_ptr(),
-                self.hot.data_ptr(),
-                self.host,
-                self.stage.data_ptr(),
-                route.data_ptr(),
-                self.parts.data_ptr(),
-                self.out.data_ptr(),
-                self.lse.data_ptr(),
-                self.stats.data_ptr(),
-                b,
-                h,
-                k,
-                hot,
-                cold,
-                d,
-                not self.budget,
-                self.group_heads,
-            )
+        args = (
+            s,
+            q.data_ptr(),
+            self.hot.data_ptr(),
+            self.host,
+            self.stage.data_ptr(),
+            route.data_ptr(),
+            self.parts.data_ptr(),
+            self.out.data_ptr(),
+            self.lse.data_ptr(),
+            self.stats.data_ptr(),
+            b,
+            h,
+            k,
+            hot,
+            cold,
         )
+        if self.scale is None:
+            _check(self.lib.attention(*args, d, not self.budget, self.group_heads))
+        else:
+            _check(
+                self.lib.mla(
+                    *args, self.width, not self.budget, self.group_heads, self.scale
+                )
+            )
         return self.out, self.lse
+
+
+class TieredMLA(TieredAttention):
+    """Decode using absorbed Q and post-RoPE compressed DeepSeek KV rows.
+
+    Pass the layer's effective softmax scale, including any YaRN correction.
+    Returns FP32 latent output before W_UV, and natural-log LSE.
+    """
+
+    def __init__(
+        self,
+        hot,
+        cold,
+        batch,
+        heads,
+        topk,
+        budget,
+        *,
+        scale,
+        policy="fanout",
+        group_heads=None,
+    ):
+        if (
+            not isinstance(scale, (int, float))
+            or isinstance(scale, bool)
+            or not math.isfinite(scale)
+            or scale <= 0
+            or not 0 < ct.c_float(scale).value < math.inf
+        ):
+            raise ValueError("scale must be a finite positive FP32 scalar")
+        self.scale = float(scale)
+        if group_heads is None and type(heads) is int and heads > 32:
+            group_heads = 32
+        super().__init__(
+            hot, cold, batch, heads, topk, budget, policy, group_heads=group_heads
+        )
+
+    def _layout(self, hot, cold):
+        if hot.ndim != 2 or cold.ndim != 2 or not hot.is_cuda or self.group_heads > 32:
+            raise ValueError("expected 2D MLA pools with CUDA hot and group_heads <=32")
+        self.qdim = 576
+        if hot.dtype == torch.bfloat16:
+            return 512, (576,), torch.bfloat16
+        if hot.dtype == torch.uint8:
+            return 512, (656,), torch.uint8
+        raise ValueError("expected BF16 latent rows or uint8 DSV3.2 rows")
