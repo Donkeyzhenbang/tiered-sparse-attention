@@ -122,25 +122,27 @@ __device__ float sum_warp(float x) {
   return x;
 }
 
-// One CTA per (query, up to eight heads, 128 references). All warps reuse
-// each host load through shared memory. One warp reduces a head in FP32.
-template <int D, bool Direct>
+// One CTA per (query, a group of heads, 128 references). All warps reuse
+// each host load through shared memory. Each warp holds R independent head states.
+template <int D, bool Direct, int R>
 __global__ void partial(const BF* q, const BF* hot_kv, const BF* host,
                         const BF* stage, const int* route, float* parts,
                         int H, int K, int hot, int cold, int* stats) {
   constexpr int W = D / 32;
   __shared__ __align__(16) BF tile[32][2 * D];
   __shared__ int valid[32];
-  int b = blockIdx.z, head = blockIdx.y * 8 + threadIdx.x / 32;
+  int b = blockIdx.z, first = blockIdx.y * (8 * R) + threadIdx.x / 32;
   int lane = threadIdx.x % 32;
-  int bh = b * H + head;
-  float query[W] = {}, acc[W] = {};
-  if (head < H) {
+  float query[R][W] = {}, acc[R][W] = {}, m[R], l[R] = {};
+#pragma unroll
+  for (int t = 0; t < R; ++t) {
+    m[t] = -INFINITY;
+    int head = first + 8 * t;
+    if (head >= H) continue;
 #pragma unroll
     for (int j = 0; j < W; ++j)
-      query[j] = float(q[size_t(bh) * D + lane + j * 32]) * rsqrtf(float(D));
+      query[t][j] = float(q[(size_t(b) * H + head) * D + lane + j * 32]) * rsqrtf(float(D));
   }
-  float m = -INFINITY, l = 0;
   int stop = min(K, (int(blockIdx.x) + 1) * kSplit);
   for (int start = int(blockIdx.x) * kSplit; start < stop; start += 32) {
     for (int r = threadIdx.x / 32; r < 32; r += 8) {
@@ -164,30 +166,43 @@ __global__ void partial(const BF* q, const BF* hot_kv, const BF* host,
         reinterpret_cast<int4*>(tile[r])[lane] = reinterpret_cast<const int4*>(src)[lane];
     }
     __syncthreads();
-    if (head < H) {
-      for (int r = 0; r < 32; ++r) {
-        if (!valid[r]) continue;
+    for (int r = 0; r < 32; ++r) {
+      if (!valid[r]) continue;
+      float key[W], value[W];
+#pragma unroll
+      for (int j = 0; j < W; ++j) {
+        key[j] = float(tile[r][lane + j * 32]);
+        value[j] = float(tile[r][D + lane + j * 32]);
+      }
+#pragma unroll
+      for (int t = 0; t < R; ++t) {
+        if (first + 8 * t >= H) continue;
         float dot = 0;
 #pragma unroll
         for (int j = 0; j < W; ++j)
-          dot = fmaf(query[j], float(tile[r][lane + j * 32]), dot);
+          dot = fmaf(query[t][j], key[j], dot);
         dot = sum_warp(dot);
-        float peak = fmaxf(m, dot);
-        float a = __expf(m - peak), p = __expf(dot - peak);
+        float peak = fmaxf(m[t], dot);
+        float a = __expf(m[t] - peak), p = __expf(dot - peak);
 #pragma unroll
         for (int j = 0; j < W; ++j)
-          acc[j] = acc[j] * a + p * float(tile[r][D + lane + j * 32]);
-        l = l * a + p;
-        m = peak;
+          acc[t][j] = acc[t][j] * a + p * value[j];
+        l[t] = l[t] * a + p;
+        m[t] = peak;
       }
     }
     __syncthreads();
   }
-  if (head >= H) return;
-  float* part = parts + (size_t(bh) * gridDim.x + blockIdx.x) * (D + 1);
 #pragma unroll
-  for (int j = 0; j < W; ++j) part[lane + j * 32] = l ? acc[j] / l : 0;
-  if (lane == 0) part[D] = l ? m + logf(l) : -INFINITY;
+  for (int t = 0; t < R; ++t) {
+    int head = first + 8 * t;
+    if (head >= H) continue;
+    float* part = parts + ((size_t(b) * H + head) * gridDim.x + blockIdx.x) * (D + 1);
+#pragma unroll
+    for (int j = 0; j < W; ++j)
+      part[lane + j * 32] = l[t] ? acc[t][j] / l[t] : 0;
+    if (lane == 0) part[D] = l[t] ? m[t] + logf(l[t]) : -INFINITY;
+  }
 }
 
 template <int D>
@@ -229,26 +244,33 @@ extern "C" int plan(Stream s, const int* ids, int* keys, int* counts, int* tags,
   return int(cudaGetLastError());
 }
 
-template <int D, bool Direct>
+template <int D, bool Direct, int R>
 void run(Stream s, const BF* q, const BF* hot_kv, const BF* host, const BF* stage,
          const int* route, float* parts, float* out, float* lse, int* stats,
          int B, int H, int K, int hot, int cold) {
   int splits = (K + kSplit - 1) / kSplit;
-  dim3 grid(splits, (H + 7) / 8, B);
-  partial<D, Direct><<<grid, kThreads, 0, s>>>(q, hot_kv, host, stage, route, parts, H, K, hot, cold, stats);
+  dim3 grid(splits, (H + 8 * R - 1) / (8 * R), B);
+  partial<D, Direct, R><<<grid, kThreads, 0, s>>>(q, hot_kv, host, stage, route, parts, H, K, hot, cold, stats);
   combine<D><<<B * H, D, 0, s>>>(parts, out, lse, splits);
 }
 
 extern "C" int attention(Stream s, const BF* q, const BF* hot_kv, const BF* host,
                          const BF* stage, const int* route, float* parts,
                          float* out, float* lse, int* stats, int B, int H, int K,
-                         int hot, int cold, int d, int direct) {
-#define RUN(D, A) run<D, A>(s, q, hot_kv, host, stage, route, parts, out, lse, stats, B, H, K, hot, cold)
+                         int hot, int cold, int d, int direct, int group) {
+#define RUN(D, A, R) run<D, A, R>(s, q, hot_kv, host, stage, route, parts, out, lse, stats, B, H, K, hot, cold)
+#define DISPATCH(D, A) switch (group) { \
+  case 8: RUN(D, A, 1); break; \
+  case 16: RUN(D, A, 2); break; \
+  case 32: RUN(D, A, 4); break; \
+  case 64: RUN(D, A, 8); break; \
+  default: return int(cudaErrorInvalidValue); }
   if (d == 64) {
-    if (direct) RUN(64, true); else RUN(64, false);
+    if (direct) { DISPATCH(64, true) } else { DISPATCH(64, false) }
   } else {
-    if (direct) RUN(128, true); else RUN(128, false);
+    if (direct) { DISPATCH(128, true) } else { DISPATCH(128, false) }
   }
+#undef DISPATCH
 #undef RUN
   return int(cudaGetLastError());
 }

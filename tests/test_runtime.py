@@ -44,7 +44,7 @@ def check(plan, q, ids, result):
             eligible = [
                 i
                 for i, n in enumerate(counts.tolist())
-                if n * ((plan.heads + 7) // 8) > 1
+                if n * ((plan.heads + plan.group_heads - 1) // plan.group_heads) > 1
             ]
             expected = sorted(eligible, key=lambda i: (-int(counts[i]), i))[
                 : plan.budget
@@ -177,3 +177,21 @@ def test_invalidated_workspace():
             torch.randn(1, 1, 64, device="cuda", dtype=bf),
             torch.zeros(1, 5, dtype=torch.int32, device="cuda"),
         )
+
+
+@pytest.mark.parametrize(
+    "group,h", [(16, 15), (32, 32), (64, 61), (64, 64), (64, 67), (32, 128)]
+)
+@pytest.mark.parametrize("d", [64, 128])
+def test_group_heads(group, h, d):
+    torch.manual_seed(8)
+    hot, cold = pool(3, d), pool(200, d, True)
+    ids = torch.randint(-2, 205, (2, 153), device="cuda", dtype=torch.int32)
+    q = torch.randn(2, h, d, device="cuda", dtype=bf)
+    for budget in (0, 32):
+        plan = TieredAttention(hot, cold, 2, h, 153, budget, group_heads=group)
+        result = plan(q, ids)
+        check(plan, q, ids, result)
+        base = TieredAttention(hot, cold, 2, h, 153, 0, group_heads=8)
+        for got, want in zip(result, base(q, ids)):
+            torch.testing.assert_close(got, want, atol=2e-6, rtol=2e-6)

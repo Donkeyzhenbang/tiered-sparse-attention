@@ -44,12 +44,30 @@ assert plan.stats.tolist() == [4, 5, 2, 0]
 ## Execution
 
 1. **Count.** Classify references and count by physical cold ID in an open-addressed GPU hash table. Scratch scales with B × K, independent of host pool size.
-2. **Admit.** For a row selected f times, direct mode requests the row f × ceil(H/8) times because each group of eight heads shares a tile. Staging requests it once. A frequency histogram and descending scan assign slots to the rows with the largest positive savings. Ties use atomic reservation. This model counts logical row reads. Cache effects, bus transactions and selection overhead can change the measured latency.
+2. **Admit.** For a row selected f times, direct mode requests the row f × ceil(H/G) times because each group of G heads shares a tile. The default G rounds H up to a power of two and clamps it to [8, 64]. Pass `group_heads=8` to reproduce the original grouping. Staging requests it once. A frequency histogram and descending scan assign slots to the rows with the largest positive savings. Ties use atomic reservation. This model counts logical row reads. Cache effects, bus transactions and selection overhead can change the measured latency.
 3. **Gather and attend.** Remap IDs in their original order. A warp gathers each admitted row. A single-stream split attention kernel selects GPU, staged or mapped host addresses, shares tiles across heads and computes online softmax in FP32. A final reduction merges 128-reference splits. Overflow of the staging budget always falls back to direct reads.
 
 This prototype studies **within-step** reuse. The caller manages cross-step caching. It implements BF16 sparse MQA. DeepSeek compressed MLA layouts, integrated model serving, SSD/RDMA, backward and multi-GPU execution are outside this release.
 
-## Measurements
+## Cross-head reuse
+
+The CUDA kernel now lets one warp maintain up to eight independent online softmax states while sharing a single KV tile. A CTA reuses a row across up to 64 heads. Admission uses the actual number of groups, so singleton rows are skipped when the group covers every head. Unstaged rows are streamed in 32-row shared-memory tiles.
+
+[Matched trials](benchmarks/results/grouping) on the RTX 4060 Ti with B=16, H=64, K=2048, D=128 and 128 slots. Each measurement is the median across seeds 42, 43 and 44. Each seed uses six blocks of twelve graph replays per mode. Units are µs.
+
+| Cold pattern | Fanout G=8 | Fanout G=64 | Direct G=64 | Full G=64 |
+|---|---:|---:|---:|---:|
+| Unique | 5348.35 | 871.81 | **823.68** | 1296.38 |
+| Even | 5308.15 | 838.40 | **800.17** | 1200.55 |
+| Concentrated | 4753.09 | **762.67** | 829.04 | 1172.14 |
+
+The 6.23× improvement for concentrated reuse compares two group sizes under the same Fanout policy. At G=64, staging saves 8.0% over Direct on this distribution. Choose zero budget to avoid planner overhead when host rows are rarely shared. Results are specific to these shapes and GPU.
+
+```sh
+python -m benchmarks.replay --heads 64 --topk 2048 --group-heads 64 --seed 42 --rounds 6 --replays 12
+```
+
+## Original measurements
 
 RTX 4060 Ti, WSL2, driver 621.40, PyTorch 2.10.0+cu128, CUDA toolkit 12.6. Synthetic B=16, H=8, K=1024, D=128. Each step selects 8,192 cold references. The two repeated workloads have the same number of distinct cold rows. Only the concentration of reuse changes.
 
@@ -85,6 +103,6 @@ For a local index trace use `python -m benchmarks.replay --trace ids.pt --batch 
 
 ## Next experiment
 
-Measure reuse on anonymized layer traces, then compare direct, bounded and full staging at fixed inputs on RTX PRO 6000. Investigate how to share host reads across head groups under a small memory budget. Keep the all-unique and high-head-count cases as regression controls.
+Measure reuse on anonymized layer traces, then compare direct, bounded and full staging at fixed inputs on RTX PRO 6000. Compare wide head groups with smaller ones using compressed latent KV. Keep the all-unique and high-head-count cases as regression controls.
 
 MIT licensed. See [LICENSE](LICENSE).

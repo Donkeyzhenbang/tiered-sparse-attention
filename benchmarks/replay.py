@@ -92,6 +92,7 @@ def run(args):
             k,
             budget,
             policy,
+            group_heads=args.group_heads,
         )
         for name, (budget, policy) in cases.items()
     }
@@ -146,7 +147,8 @@ def run(args):
             logical = (
                 0
                 if name == "device"
-                else staged + (cold_ids.numel() - covered) * math.ceil(h / 8)
+                else staged
+                + (cold_ids.numel() - covered) * math.ceil(h / plan.group_heads)
             )
             rows.append(
                 dict(
@@ -154,6 +156,7 @@ def run(args):
                     policy=name,
                     unique_cold=unique,
                     cold_references=cold_ids.numel(),
+                    group_heads=plan.group_heads,
                     budget=plan.budget,
                     staged=staged,
                     covered=covered,
@@ -172,6 +175,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name, default in [
         ("batch", 16),
+        ("group-heads", None),
         ("topk", 1024),
         ("heads", 8),
         ("dim", 128),

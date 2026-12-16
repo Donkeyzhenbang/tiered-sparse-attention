@@ -46,7 +46,7 @@ def _library(arch):
     ptr, num = ct.c_void_p, ct.c_int
     lib.mapped.argtypes = [ptr, ct.POINTER(ptr)]
     lib.plan.argtypes = [ptr] * 11 + [num] * 7
-    lib.attention.argtypes = [ptr] * 10 + [num] * 7
+    lib.attention.argtypes = [ptr] * 10 + [num] * 8
     return lib
 
 
@@ -79,7 +79,27 @@ class TieredAttention:
     the pools, or mutate host memory while any GPU work may still read it.
     """
 
-    def __init__(self, hot, cold, batch, heads, topk, budget, policy="fanout"):
+    def __init__(
+        self,
+        hot,
+        cold,
+        batch,
+        heads,
+        topk,
+        budget,
+        policy="fanout",
+        *,
+        group_heads=None,
+    ):
+        if group_heads is None and type(heads) is int:
+            group_heads = (
+                min(64, max(8, 1 << (heads - 1).bit_length()))
+                if 1 <= heads <= 65535
+                else 8
+            )
+        if type(group_heads) is not int or group_heads not in (8, 16, 32, 64):
+            raise ValueError("group_heads must be 8, 16, 32 or 64")
+        self.group_heads = group_heads
         if hot.ndim != 3 or cold.ndim != 3 or not hot.is_cuda:
             raise ValueError(
                 "expected CUDA hot and CPU cold pools with shape [rows,2,D]"
@@ -155,6 +175,7 @@ class TieredAttention:
             self.topk,
             self.d,
             self.table,
+            self.group_heads,
             self.budget,
             self.policy,
             self.device,
@@ -212,7 +233,7 @@ class TieredAttention:
                     self.table,
                     self.budget,
                     2 * d,
-                    2 if h <= 8 else 1,
+                    2 if h <= self.group_heads else 1,
                 )
             )
             route = self.tags
@@ -235,6 +256,7 @@ class TieredAttention:
                 cold,
                 d,
                 not self.budget,
+                self.group_heads,
             )
         )
         return self.out, self.lse
