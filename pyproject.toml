@@ -5,6 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tiered-sparse-attention"
 version = "0.1.0"
+readme = "README.md"
+license = {file = "LICENSE"}
 description = "Bounded GPU staging for sparse multi-query attention over pinned host KV"
 requires-python = ">=3.10"
 dependencies = ["torch>=2.5"]
