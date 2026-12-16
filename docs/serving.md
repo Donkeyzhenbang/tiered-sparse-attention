@@ -38,45 +38,25 @@ Across these cases the maximum absolute latent error was below 7e-8. Maximum abs
 
 ## Experimental serving integration
 
-The optional plugin instruments the [vLLM 0.13.0 Triton MLA backend](https://github.com/vllm-project/vllm/blob/v0.13.0/vllm/v1/attention/backends/mla/triton_mla.py) inside the worker process. It is dormant by default. This interface is private and version specific. Use an isolated validation environment, one GPU, local loopback, unquantized BF16 KV, eager execution and single-token decode. Keep speculation, DCP, remote transfers, prefix caching and worker restarts disabled for the initial experiment.
+Use the optional plugin with a single local, eager vLLM worker, BF16 KV, one-token decode and no speculation or DCP. It instruments private TRITON_MLA methods. The [0.13.0](https://github.com/vllm-project/vllm/blob/v0.13.0/vllm/v1/attention/backends/mla/triton_mla.py) path refreshes writes on attention forward. On 0.32.0 the worker updates the mirror in `do_kv_cache_update` and consumes it in `forward_mqa`. Both versions leave native prefill enabled.
 
-The engine retains its GPU cache for prefill. Every Nth physical page is mirrored into pinned memory as slots are populated. Decode routes those positions through mapped host reads or staging. Calls sharing a batch use the same physical page mapping. This makes it possible to check native outputs on identical inputs. Reporting memory savings requires replacing the original allocation in a subsequent integration. A mirror increases total storage.
+The engine retains the GPU cache. Every other physical page is mirrored into pinned memory as slots are written, even if a page has been reused. Decode routes those positions through mapped host reads or staging. With shared prefixes, multiple requests can reference the same physical page. This design allows same-input validation. It adds storage, so memory savings require a different allocator integration.
 
-Install a CUDA toolkit supporting the GPU and a compatible vLLM wheel in a fresh environment. Install this package without changing the engine's PyTorch version. Set MODEL to the local directory of the exact V2-Lite-Chat snapshot above. Record version, GPU, checkpoint revision and launch arguments with results.
+### Single GPU procedure
+
+Use a fresh environment with the CUDA toolkit, vLLM 0.32.0 and the local V2-Lite-Chat snapshot above. Install the plugin using the engine's PyTorch. Keep the server on loopback. Run from the repository root.
 
 ```sh
-python -m pip install 'vllm==0.13.0'
 python -m pip install --no-deps -e .
-mkdir -p service-results
-export MODEL=/path/to/DeepSeek-V2-Lite-Chat
-export TSA_VLLM_MODE=off
-vllm serve "$MODEL" --host 127.0.0.1 --port 8106 --served-model-name v2-lite \
-  --dtype bfloat16 --kv-cache-dtype auto --attention-backend TRITON_MLA \
-  --enforce-eager --max-model-len 4096 --max-num-seqs 8 --block-size 16 \
-  --no-enable-prefix-caching --num-gpu-blocks-override 2048 \
-  2>&1 | tee "service-results/$TSA_VLLM_MODE.log"
+export NO_PROXY=localhost,127.0.0.1
+python -m benchmarks.service_matrix --model /path/to/DeepSeek-V2-Lite-Chat --output service-results
 ```
 
-Run the probe in a second shell after startup. Restart only this test server with each successive mode.
+The [driver](../benchmarks/service_matrix.py) starts and stops five independent HTTP servers in sequence. Defaults include prefix caching, 2,048 pages of 16 tokens, length 4,096, at most eight concurrent sequences and 128 staging rows. Existing logs are protected against overwrite. To rerun a subset, choose a fresh directory and pass e.g. `--runs audit tiered-1`.
 
-1. **off** runs native decode. Save the baseline.
+1. **audit** computes both paths on identical inputs, checks BF16 latent outputs with absolute and relative tolerances of 0.015625, and returns native outputs. Audit timings include synchronization. [Log verification](../benchmarks/check_service.py) checks every layer and step, requires cold reads and staging, and rejects invalid mappings.
+2. **off** runs native decode. **tiered** returns the candidate latent output for generation. Each runs twice in opposite order. Worker activation markers are required for all 27 layers.
+3. The [streaming probe](../benchmarks/serve_probe.py) warms up before timing, checks complete SSE responses, and records prompt hashes, generated token IDs, TTFT, per-request time per output token, latency and aggregate output tokens/s. Each concurrency uses distinct measured prompts. Responses are forced to 32 tokens regardless of EOS to match work. The [separate quality probe](../benchmarks/quality_probe.py) permits EOS, checks exact numeric answers to eight retrieval and eight addition questions, and records the gap between the top two log probabilities. These are smoke checks only.
+4. Inspect `summary.json` for cross-run and within-mode greedy token differences. After a first different token, the two prompts no longer share the same generated prefix. Use audit comparisons or matched-prefix replay to isolate decoder error. Output differences are reported independently of timing.
 
-   ```sh
-   python -m benchmarks.serve_probe --output service-results/off.json
-   ```
-
-2. **audit** runs both decoders on each step, checks for invalid mappings and compares latent outputs. It returns native outputs. Require TSA_AUDIT lines for every layer, nonzero cold reads and zero invalid positions. Ignore audit timings.
-
-   ```sh
-   python -m benchmarks.serve_probe --requests 4 --tokens 8 --output service-results/audit.json
-   ```
-
-3. **tiered** returns the candidate latent values for real generation. Require TSA_ACTIVE markers for all 27 layers. Missing markers invalidate the run, even if the server responds successfully.
-
-   ```sh
-   python -m benchmarks.serve_probe --output service-results/tiered.json --reference service-results/off.json
-   ```
-
-The probe checks prompt token hashes and greedy token IDs, recording the first divergence. It measures client TTFT, mean post-first-token interval per request, latency and aggregate generated tokens per second for fixed-length responses. Include warmups outside timing. Alternate native and candidate order across repetitions and inspect tail variation. Run a separate labeled quality evaluation before making deployment claims. A token mismatch needs a fixed-prefix replay and logit investigation. Restart without TSA_VLLM_MODE to restore native execution.
-
-Local tests exercise the page mapping, overwrite, graph replay, mirror-only reads, a stub engine and an SSE fixture. The commands above are an integration protocol. Only captured worker logs, model generations and service measurements can establish the end-to-end result.
+Outside the driver the plugin is off unless `TSA_VLLM_MODE` is explicitly set to `audit` or `tiered`. Restart without this variable for native execution. Graph tests cover the standalone operator. This service adapter requires eager execution.

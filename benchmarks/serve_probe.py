@@ -11,15 +11,17 @@ import time
 from urllib.request import Request, urlopen
 
 
-def prompt(i, repeats):
+def prompt(i, repeats, shared=False):
     # Vary the leading request ID to distinguish requests in a continuous batch.
     base = f"Document {i}. The access code is {2300 + i}. "
     body = "Each sensor stores a timestamp, temperature and voltage. " * repeats
+    if shared:
+        base, body = body, base
     return f"User: {base}{body}What is the access code? Answer with the number only.\n\nAssistant:"
 
 
 def request(args, i, repeats):
-    text = prompt(i, repeats)
+    text = prompt(i, repeats, getattr(args, "shared_prefix", False))
     body = dict(
         model=args.model,
         prompt=text,
@@ -88,7 +90,9 @@ def summary(rows, wall):
 
 def run(args):
     scenarios = []
-    for concurrency in args.concurrency:
+    for index, concurrency in enumerate(args.concurrency):
+        # Do not give later scenarios a cache hit on the entire measured prompt.
+        offset = 100 + index * args.requests
         with futures.ThreadPoolExecutor(concurrency) as pool:
             # Capture startup, compilation and warmup outside the timed interval.
             jobs = [
@@ -99,7 +103,9 @@ def run(args):
                 job.result()
             t = time.perf_counter()
             jobs = [
-                pool.submit(request, args, 100 + i, args.repeats[i % len(args.repeats)])
+                pool.submit(
+                    request, args, offset + i, args.repeats[i % len(args.repeats)]
+                )
                 for i in range(args.requests)
             ]
             rows = [job.result() for job in jobs]
@@ -112,7 +118,11 @@ def run(args):
                 summary=summary(rows, wall),
             )
         )
-    return dict(model=args.model, scenarios=scenarios)
+    return dict(
+        model=args.model,
+        shared_prefix=getattr(args, "shared_prefix", False),
+        scenarios=scenarios,
+    )
 
 
 def compare(reference, candidate):
@@ -154,6 +164,11 @@ def compare(reference, candidate):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--shared-prefix",
+        action="store_true",
+        help="put unique text after the shared passage",
+    )
     parser.add_argument("--port", type=int, default=8106)
     parser.add_argument("--model", default="v2-lite")
     parser.add_argument("--tokens", type=int, default=32)

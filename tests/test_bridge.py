@@ -11,7 +11,8 @@ pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires 
 
 
 @pytest.mark.parametrize("mode", ["audit", "tiered"])
-def test_decode_bridge(mode, capsys):
+@pytest.mark.parametrize("split", [False, True])
+def test_decode_bridge(mode, capsys, split):
     class Engine:
         dcp_world_size = 1
         scale = 0.06
@@ -34,6 +35,19 @@ def test_decode_bridge(mode, capsys):
             logits = torch.cat(q, dim=-1).float() @ sel.T * self.scale
             return (logits.softmax(-1) @ sel[:, :512]).bfloat16(), logits.logsumexp(-1)
 
+    if split:
+
+        def update(
+            self, kv_c_normed, k_pe, kv_cache, slot_mapping, kv_cache_dtype, k_scale
+        ):
+            kv_cache.view(-1, 576)[slot_mapping] = torch.cat(
+                [kv_c_normed, k_pe], dim=-1
+            )
+
+        Engine.do_kv_cache_update = update
+        Engine.forward_mqa = Engine._forward_decode
+        del Engine._forward_decode
+        del Engine.forward
     _install(Engine, mode, 2, 8)
     _install(Engine, mode, 2, 8)
     obj = Engine()
@@ -59,6 +73,13 @@ def test_decode_bridge(mode, capsys):
             decode=dec,
             slot_mapping=slots,
         )
+        if split:
+            obj.do_kv_cache_update(
+                rows[:, :512], rows[:, 512:], kv, slots, "auto", None
+            )
+            if decode:
+                return obj.forward_mqa(q, kv, meta, layer)
+            return None
         return obj.forward(layer, q, rows[:, :512], rows[:, 512:], kv, meta)
 
     append(16, 31, 0)

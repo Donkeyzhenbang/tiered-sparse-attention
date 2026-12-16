@@ -1,4 +1,4 @@
-"""Opt-in single-GPU vLLM 0.13.0 validation bridge for TRITON_MLA.
+"""Opt-in single-GPU vLLM 0.13.0 / 0.32.0 validation bridge for TRITON_MLA.
 
 Set TSA_VLLM_MODE=audit or tiered before launching an eager worker. Native
 prefill and original GPU storage stay live. No vLLM files are modified.
@@ -14,8 +14,13 @@ def register():
     mode = os.getenv("TSA_VLLM_MODE", "off")
     if mode == "off":
         return
-    if mode not in ("audit", "tiered") or version("vllm").split("+")[0] != "0.13.0":
-        raise RuntimeError("use vLLM 0.13.0 and TSA_VLLM_MODE=audit or tiered")
+    if mode not in ("audit", "tiered") or version("vllm").split("+")[0] not in {
+        "0.13.0",
+        "0.32.0",
+    }:
+        raise RuntimeError(
+            "use vLLM 0.13.0 or 0.32.0 and TSA_VLLM_MODE=audit or tiered"
+        )
     from vllm.v1.attention.backends.mla.triton_mla import TritonMLAImpl
 
     _install(
@@ -35,10 +40,15 @@ def _install(cls, mode, period, budget):
         return
     if hasattr(cls, "_tsa_config") or period < 1 or budget < 0:
         raise ValueError("invalid or conflicting page bridge configuration")
-    native_forward = cls.forward
-    native_decode = cls._forward_decode
+    split = hasattr(cls, "forward_mqa") and hasattr(cls, "do_kv_cache_update")
+    if split:
+        native_update = cls.do_kv_cache_update
+        native_decode = cls.forward_mqa
+    else:
+        native_forward = cls.forward
+        native_decode = cls._forward_decode
 
-    def refresh(self, kv, meta):
+    def ensure_pool(self, kv):
         if torch.cuda.is_current_stream_capturing():
             raise RuntimeError("use --enforce-eager for this integration")
         if not hasattr(self, "_tsa_pages"):
@@ -51,26 +61,53 @@ def _install(cls, mode, period, budget):
             576,
         ):
             raise RuntimeError("KV storage changed. Restart the validation worker.")
+        return pool
+
+    def refresh(self, kv, meta):
+        pool = ensure_pool(self, kv)
         if meta.slot_mapping.numel() < meta.num_actual_tokens:
             raise RuntimeError("short slot mapping")
         pool.refresh(meta.slot_mapping.flatten()[: meta.num_actual_tokens])
         return pool
 
-    @functools.wraps(native_forward)
-    def forward(
-        self, layer, q, k_c_normed, k_pe, kv_cache, attn_metadata, *args, **kwargs
-    ):
-        result = native_forward(
-            self, layer, q, k_c_normed, k_pe, kv_cache, attn_metadata, *args, **kwargs
-        )
-        # Mixed batches refresh once in decode, after native cache append.
-        if (
-            attn_metadata is not None
-            and not attn_metadata.num_decodes
-            and kv_cache.numel()
+    if split:
+
+        @functools.wraps(native_update)
+        def update(
+            self, kv_c_normed, k_pe, kv_cache, slot_mapping, kv_cache_dtype, k_scale
         ):
-            refresh(self, kv_cache, attn_metadata)
-        return result
+            result = native_update(
+                self, kv_c_normed, k_pe, kv_cache, slot_mapping, kv_cache_dtype, k_scale
+            )
+            if kv_cache.numel() and slot_mapping is not None:
+                pool = ensure_pool(self, kv_cache)
+                pool.refresh(slot_mapping.flatten())
+            return result
+    else:
+
+        @functools.wraps(native_forward)
+        def forward(
+            self, layer, q, k_c_normed, k_pe, kv_cache, attn_metadata, *args, **kwargs
+        ):
+            result = native_forward(
+                self,
+                layer,
+                q,
+                k_c_normed,
+                k_pe,
+                kv_cache,
+                attn_metadata,
+                *args,
+                **kwargs,
+            )
+            # Mixed batches refresh once in decode, after native cache append.
+            if (
+                attn_metadata is not None
+                and not attn_metadata.num_decodes
+                and kv_cache.numel()
+            ):
+                refresh(self, kv_cache, attn_metadata)
+            return result
 
     @functools.wraps(native_decode)
     def decode(self, q, kv_c_and_k_pe_cache, attn_metadata, layer):
@@ -83,7 +120,7 @@ def _install(cls, mode, period, budget):
             or self.kv_cache_dtype.startswith("fp8")
         ):
             raise RuntimeError("requires single-token BF16 decode without DCP")
-        pool = refresh(self, kv, meta)
+        pool = ensure_pool(self, kv) if split else refresh(self, kv, meta)
         query = torch.cat(q, dim=-1) if isinstance(q, tuple) else q.contiguous()
         b = len(query)
         if b != meta.num_decodes:
@@ -131,6 +168,10 @@ def _install(cls, mode, period, budget):
             )
         return candidate, lse
 
-    cls.forward = forward
-    cls._forward_decode = decode
+    if split:
+        cls.do_kv_cache_update = update
+        cls.forward_mqa = decode
+    else:
+        cls.forward = forward
+        cls._forward_decode = decode
     cls._tsa_config = config
