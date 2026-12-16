@@ -235,10 +235,12 @@ extern "C" int mapped(void* host, void** device) {
   return int(cudaHostGetDevicePointer(device, host, 0));
 }
 
+#include "mla.cuh"
+
 extern "C" int plan(Stream s, const int* ids, int* keys, int* counts, int* tags,
                     int* slots, int* admitted, int* stats, int* hist,
                     const BF* host, BF* stage, int n, int hot, int cold,
-                    int size, int budget, int width, int min_freq) {
+                    int size, int budget, int width, int min_freq, int expand) {
   classify<<<blocks(n), kThreads, 0, s>>>(ids, n, hot, cold, size - 1, keys, counts, tags, stats);
   admit<<<blocks(size), kThreads, 0, s>>>(keys, counts, slots, admitted, stats, size, budget, hist);
   if (hist) {
@@ -246,7 +248,8 @@ extern "C" int plan(Stream s, const int* ids, int* keys, int* counts, int* tags,
     select_ranked<<<blocks(size), kThreads, 0, s>>>(hist, keys, counts, slots, admitted, stats, size, budget, min_freq);
   }
   remap<<<blocks(n), kThreads, 0, s>>>(tags, keys, slots, n, hot);
-  gather<<<blocks(budget * 32), kThreads, 0, s>>>(host, stage, admitted, budget, width);
+  if (expand) gather_v41<<<blocks(budget * 32), kThreads, 0, s>>>(host, stage, admitted, budget);
+  else gather<<<blocks(budget * 32), kThreads, 0, s>>>(host, stage, admitted, budget, width);
   return int(cudaGetLastError());
 }
 
@@ -281,6 +284,5 @@ extern "C" int attention(Stream s, const BF* q, const BF* hot_kv, const BF* host
   return int(cudaGetLastError());
 }
 
-#include "mla.cuh"
 
 #include "pages.cuh"

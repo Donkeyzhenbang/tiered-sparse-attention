@@ -70,6 +70,10 @@ def weights(cache):
             .cuda()
         )
         result[key.removeprefix("layers.2.attn.")] = v
+    return dequantize(result)
+
+
+def dequantize(result):
     for key, scale in list(result.items()):
         if key.endswith(".scale"):
             w = key.removesuffix(".scale") + ".weight"
@@ -82,7 +86,7 @@ def weights(cache):
     return result
 
 
-def rope(x, pos, inverse=False):
+def rope(x, pos, inverse=False, window_only=False):
     # Interleaved pairs, theta 160000, training length 65536, YaRN factor 16.
     i = torch.arange(32, device=x.device)
 
@@ -93,6 +97,8 @@ def rope(x, pos, inverse=False):
     f = (1 - 15 / 16 * ((i - lo) / (hi - lo)).clamp(0, 1)) * 160000.0 ** (
         -i.float() / 32
     )
+    if window_only:
+        f = 10000.0 ** (-i.float() / 32)
     theta = pos.float()[:, None] * f
     z = torch.polar(torch.ones_like(theta), -theta if inverse else theta)
     if x.ndim == 3:

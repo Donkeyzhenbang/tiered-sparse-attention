@@ -64,6 +64,31 @@ The caller supplies logical selections as physical IDs. For dense MLA pass every
 
 `TieredV41(window, compressed, batch, heads, topk, budget, sink=sink)` accepts a contiguous CUDA `uint8[rows,528]` window, pinned CPU `uint8[rows,288]` compressed rows and a finite CUDA FP32 natural-log sink vector of length `heads`. Call the plan with BF16 post-RoPE queries of shape `[batch,heads,512]` and int32 physical IDs of shape `[batch,topk]`. IDs count the window first. The output is a pair of tensors containing FP32 attention values and sink-inclusive natural-log LSE. Apply inverse RoPE and the output projection separately. See the [mixed-layout fixture](../benchmarks/v41_layer.py).
 
+#### Sharing V4.1 rows across layers
+
+When consecutive layers use the same compressed pool **and the same selected positions**, build the route once. Supply fresh queries, window values and sink logits for each layer. Each call overwrites the output, LSE and partial buffers. Consume the result immediately or clone it.
+
+```python
+from tiered_attn import TieredV41
+
+# T consecutive queries, 128 local positions and 512 compressed positions.
+plan = TieredV41(window, compressed, T, 64, 640, min(T * 512, len(compressed)),
+                 sink=sink, policy="first", group_heads=16,
+                 split_rows=16 if T == 1 else 32, expand=True)
+with plan.share(ids) as attend:
+    for q_i, window_i, sink_i in layers_in_group:
+        out, lse = attend(q_i, window_i, sink_i)
+        consume(out, lse)
+```
+
+Use one stream. Keep IDs, the row numbering of the window and the compressed pool fixed throughout the scope. In V4.1-Flash, reopen it at 2, 8, 14, 20, 24, 28, 32 and 36, even though the last five groups read the same pool. Open fresh scopes each step. CUDA Graph capture records the routing and gather kernels, so replay reads current data at stable addresses. Synchronize before changing any pinned rows that the GPU may still read.
+
+- `split_rows` sets the rows per partial reduction (16, 32, 64 or 128, default 128). Smaller splits launch more blocks and increase FP32 partial storage.
+- `expand=True` decodes admitted E2M1 rows with E4M3 scales into BF16 during gather. It uses 1,024 bytes per slot versus 288 by default. Unadmitted rows still use the packed direct path. The persistent host cache stays packed.
+- Shared fanout considers singleton rows because the next layer can reuse them. For a full-size stage, `policy="first"` avoids histogram ranking.
+
+[Reproduce the 40-layer comparison](v41.md).
+
 ## Cross-head reuse
 
 The CUDA kernel now lets one warp maintain up to eight independent online softmax states while sharing a single KV tile. A CTA reuses a row across up to 64 heads. Admission uses the actual number of groups, so singleton rows are skipped when the group covers every head. Unstaged rows are streamed in 32-row shared-memory tiles.

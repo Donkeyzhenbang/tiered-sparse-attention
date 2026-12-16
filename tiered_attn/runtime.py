@@ -1,5 +1,6 @@
 """Fixed-shape GPU planner and BF16 sparse multi-query attention."""
 
+from contextlib import contextmanager
 import ctypes as ct
 import functools
 import hashlib
@@ -52,9 +53,9 @@ def _library(arch):
     lib = ct.CDLL(str(so))
     ptr, num = ct.c_void_p, ct.c_int
     lib.mapped.argtypes = [ptr, ct.POINTER(ptr)]
-    lib.plan.argtypes = [ptr] * 11 + [num] * 7
+    lib.plan.argtypes = [ptr] * 11 + [num] * 8
     lib.attention.argtypes = [ptr] * 10 + [num] * 8
-    lib.mla.argtypes = [ptr] * 10 + [num] * 8 + [ct.c_float, ptr]
+    lib.mla.argtypes = [ptr] * 10 + [num] * 8 + [ct.c_float, ptr, num, num]
     lib.refresh.argtypes = [ptr] * 4 + [num] * 4 + [ptr]
     lib.map_pages.argtypes = [ptr] * 5 + [num] * 7
     return lib
@@ -91,6 +92,9 @@ class TieredAttention:
 
     sink = None
     cold_shape = None
+    expand = False
+    split_rows = 128
+    _sharing = False
 
     def _layout(self, hot, cold):
         if (
@@ -169,11 +173,19 @@ class TieredAttention:
             return torch.empty(shape, dtype=dtype, device=self.device)
 
         self.table = 1 << (2 * n - 1).bit_length()
-        self.stage = alloc(budget, *cold_row, dtype=dtype)
+        self.stage = (
+            alloc(budget, 512, dtype=torch.bfloat16)
+            if self.expand
+            else alloc(budget, *cold_row, dtype=dtype)
+        )
         self.admitted = alloc(budget)
         self.stats = alloc(4)
         self.parts = alloc(
-            batch, heads, (topk + 127) // 128, d + 1, dtype=torch.float32
+            batch,
+            heads,
+            (topk + self.split_rows - 1) // self.split_rows,
+            d + 1,
+            dtype=torch.float32,
         )
         self.out = alloc(batch, heads, d, dtype=torch.float32)
         self.lse = alloc(batch, heads, dtype=torch.float32)
@@ -198,6 +210,8 @@ class TieredAttention:
             self.table,
             self.group_heads,
             self.qdim,
+            self.split_rows,
+            self.expand,
             self.scale,
             self.width,
             self.budget,
@@ -252,28 +266,37 @@ class TieredAttention:
                     self.table,
                     self.budget,
                     self.width,
-                    2 if self.heads <= self.group_heads else 1,
+                    2 if self.heads <= self.group_heads and not self._sharing else 1,
+                    self.expand,
                 )
             )
             route = self.tags
         return route
 
-    def __call__(self, q, ids):
-        b, h, k, d = self.batch, self.heads, self.topk, self.d
+    def _check_storage(self):
         if (
             self.device.index != torch.cuda.current_device()
             or self._storage() != self._initial_state
         ):
             raise ValueError("device, config or storage changed since plan creation")
-        _validate(q, (b, h, self.qdim), self.device, torch.bfloat16)
-        _validate(ids, (b, k), self.device, torch.int32)
+
+    def __call__(self, q, ids):
+        if self._sharing:
+            raise RuntimeError("use the active shared route")
+        self._check_storage()
+        _validate(q, (self.batch, self.heads, self.qdim), self.device, torch.bfloat16)
+        _validate(ids, (self.batch, self.topk), self.device, torch.int32)
         s = torch.cuda.current_stream().cuda_stream
-        hot, cold = len(self.hot), len(self.cold)
         route = self._route(ids, s, self.stage)
+        return self._launch(q, route, self.hot, self.sink, s)
+
+    def _launch(self, q, route, window, sink, s):
+        b, h, k, d = self.batch, self.heads, self.topk, self.d
+        hot, cold = len(self.hot), len(self.cold)
         args = (
             s,
             q.data_ptr(),
-            self.hot.data_ptr(),
+            window.data_ptr(),
             self.host,
             self.stage.data_ptr(),
             route.data_ptr(),
@@ -297,7 +320,9 @@ class TieredAttention:
                     not self.budget,
                     self.group_heads,
                     self.scale,
-                    self.sink.data_ptr() if self.sink is not None else None,
+                    sink.data_ptr() if sink is not None else None,
+                    self.split_rows,
+                    self.expand,
                 )
             )
         return self.out, self.lse
@@ -370,7 +395,15 @@ class TieredV41(TieredMLA):
         sink,
         policy="fanout",
         group_heads=None,
+        split_rows=128,
+        expand=False,
     ):
+        if type(split_rows) is not int or split_rows not in (16, 32, 64, 128):
+            raise ValueError("split_rows must be 16, 32, 64 or 128")
+        if type(expand) is not bool:
+            raise ValueError("expand must be a bool")
+        self.expand = expand
+        self.split_rows = split_rows
         _validate(sink, (heads,), window.device, torch.float32)
         self.sink = sink
         super().__init__(
@@ -392,3 +425,40 @@ class TieredV41(TieredMLA):
             )
         self.qdim = 512
         return 512, (528,), torch.uint8
+
+    @contextmanager
+    def share(self, ids):
+        """Stage once for layers sharing the exact same compressed KV and indices.
+
+        Window contents, Q and sink are layer-specific. Window row numbering
+        must stay fixed. Consume or copy the returned buffers before the next
+        layer. Open a fresh scope at each source change and decode step.
+        """
+        if self._sharing:
+            raise RuntimeError("nested sharing would overwrite the current route")
+        self._check_storage()
+        _validate(ids, (self.batch, self.topk), self.device, torch.int32)
+        stream = torch.cuda.current_stream().cuda_stream
+        self._sharing = True
+        try:
+            route = self._route(ids, stream, self.stage)
+        except BaseException:
+            self._sharing = False
+            raise
+        active = True
+
+        def apply(q, window, sink):
+            if not active or torch.cuda.current_stream().cuda_stream != stream:
+                raise RuntimeError("expired route or different stream")
+            self._check_storage()
+            _validate(q, (self.batch, self.heads, 512), self.device, torch.bfloat16)
+            _validate(route, (self.batch, self.topk), self.device, torch.int32)
+            _validate(window, self.hot.shape, self.device, torch.uint8)
+            _validate(sink, (self.heads,), self.device, torch.float32)
+            return self._launch(q, route, window, sink, stream)
+
+        try:
+            yield apply
+        finally:
+            active = False
+            self._sharing = False

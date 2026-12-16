@@ -21,6 +21,8 @@ In a DeepSeek-V3.2 layer test, four queries referenced 2,826 distinct host rows.
 
 Same kernel, same buffer, **2.03×** speedup. With little reuse, direct reads can be faster. [Setup and counterexamples](docs/pro6000.md) cover V3.2 and V4.1-Flash on RTX PRO 6000 using checkpoint weights and synthetic inputs. These timings cover one attention operation.
 
+[DeepSeek-V4.1-Flash](docs/v41.md) shares selected KV rows across layers. Staging once per index group cuts 38 gathers to 8. At 32K with four queries on RTX 4060 Ti, sharing alone reduced 40 attention calls from **8.90 to 7.24 ms** with identical tiling and BF16 staging. This uses checkpoint weights and synthetic layer inputs.
+
 ## Quick start
 
 From a checkout on Linux or WSL2, use CUDA-enabled PyTorch and an `nvcc` that supports your GPU.
