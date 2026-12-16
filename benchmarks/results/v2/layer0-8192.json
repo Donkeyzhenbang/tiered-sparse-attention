@@ -1,0 +1,68 @@
+{
+  "revision": "85864749cd611b4353ce1decdb286193298f64c7",
+  "layer": 0,
+  "device": "NVIDIA GeForce RTX 4060 Ti",
+  "torch": "2.10.0+cu128",
+  "tokens": 8192,
+  "query_positions": [
+    31,
+    128,
+    4096,
+    8191
+  ],
+  "scale": 0.11472138679292612,
+  "results": [
+    {
+      "budget": 0,
+      "stats": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_abs_latent": 7.510185241699219e-06,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_relative_l2_vs_expanded": 0.002554771490395069,
+      "projected_cosine_min": 0.9999961853027344
+    },
+    {
+      "budget": 16,
+      "stats": [
+        8176,
+        12386,
+        64,
+        0
+      ],
+      "max_abs_latent": 7.510185241699219e-06,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_relative_l2_vs_expanded": 0.002554771490395069,
+      "projected_cosine_min": 0.9999961853027344
+    },
+    {
+      "budget": 128,
+      "stats": [
+        8176,
+        12386,
+        385,
+        0
+      ],
+      "max_abs_latent": 7.510185241699219e-06,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_relative_l2_vs_expanded": 0.002554771490395069,
+      "projected_cosine_min": 0.9999961853027344
+    },
+    {
+      "budget": 8176,
+      "stats": [
+        8176,
+        12386,
+        8291,
+        0
+      ],
+      "max_abs_latent": 7.510185241699219e-06,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_relative_l2_vs_expanded": 0.002554771490395069,
+      "projected_cosine_min": 0.9999961853027344
+    }
+  ]
+}

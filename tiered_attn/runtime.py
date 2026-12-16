@@ -23,6 +23,7 @@ def _library(arch):
     key = hashlib.sha256(
         src.read_bytes()
         + src.with_name("mla.cuh").read_bytes()
+        + src.with_name("pages.cuh").read_bytes()
         + version
         + arch.encode()
     ).hexdigest()[:20]
@@ -54,6 +55,8 @@ def _library(arch):
     lib.plan.argtypes = [ptr] * 11 + [num] * 7
     lib.attention.argtypes = [ptr] * 10 + [num] * 8
     lib.mla.argtypes = [ptr] * 10 + [num] * 8 + [ct.c_float]
+    lib.refresh.argtypes = [ptr] * 4 + [num] * 4 + [ptr]
+    lib.map_pages.argtypes = [ptr] * 5 + [num] * 7
     return lib
 
 

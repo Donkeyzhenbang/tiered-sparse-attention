@@ -60,6 +60,10 @@ This prototype studies **within-step** reuse. The caller manages cross-step cach
 
 The caller supplies logical selections as physical IDs. For dense MLA pass every valid position, with padding beyond the current length. For sparse decode use the model indexer's selections. Supported group sizes are 8, 16 and 32. The [CUDA implementation](tiered_attn/mla.cuh) shares staging, routing and reduction with the MQA path. [Tests](tests/test_mla.py) cover an expanded K/V projection, post-quantization reference, empty rows, changing graph inputs and 128 heads × 2,048 references. These checks use synthetic tensors. A model's indexer, tokenizer, quality and server behavior require separate evaluation.
 
+### Real weights and paged serving
+
+[Reproduce the layer test and run the experimental vLLM bridge](docs/serving.md). The local [V2-Lite-Chat layer 0 results](benchmarks/results/v2) use published weights, three context lengths and four staging budgets. The serving bridge retains a full device KV cache for native prefill and comparison. The repository does not claim end-to-end validation or net server memory savings from this layer test.
+
 ## Cross-head reuse
 
 The CUDA kernel now lets one warp maintain up to eight independent online softmax states while sharing a single KV tile. A CTA reuses a row across up to 64 heads. Admission uses the actual number of groups, so singleton rows are skipped when the group covers every head. Unstaged rows are streamed in 32-row shared-memory tiles.

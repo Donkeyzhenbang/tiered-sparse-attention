@@ -10,3 +10,9 @@ build/
 .ruff_cache/
 *.nsys-rep
 *.sqlite
+
+*.safetensors
+*.bin
+*.pt
+*.log
+service-results/

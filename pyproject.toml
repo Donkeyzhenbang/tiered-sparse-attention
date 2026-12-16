@@ -13,9 +13,13 @@ dependencies = ["torch>=2.5"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+layer = ["requests>=2.31"]
 
 [tool.setuptools]
 packages = ["tiered_attn"]
 
 [tool.setuptools.package-data]
-tiered_attn = ["kernels.cu","mla.cuh"]
+tiered_attn = ["kernels.cu","mla.cuh","pages.cuh"]
+
+[project.entry-points."vllm.general_plugins"]
+tiered_sparse_attention = "tiered_attn.vllm_plugin:register"

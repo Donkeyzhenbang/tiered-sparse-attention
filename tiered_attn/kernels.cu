@@ -276,3 +276,5 @@ extern "C" int attention(Stream s, const BF* q, const BF* hot_kv, const BF* host
 }
 
 #include "mla.cuh"
+
+#include "pages.cuh"
