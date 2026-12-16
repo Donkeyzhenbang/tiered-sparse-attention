@@ -49,7 +49,8 @@ Use a fresh environment with the CUDA toolkit, vLLM 0.32.0 and the local V2-Lite
 ```sh
 python -m pip install --no-deps -e .
 export NO_PROXY=localhost,127.0.0.1
-python -m benchmarks.service_matrix --model /path/to/DeepSeek-V2-Lite-Chat --output service-results
+python -m benchmarks.service_matrix --model /path/to/DeepSeek-V2-Lite-Chat --moe-backend triton --output service-results
+python -m benchmarks.service_report --model /path/to/DeepSeek-V2-Lite-Chat --directory service-results
 ```
 
 The [driver](../benchmarks/service_matrix.py) starts and stops five independent HTTP servers in sequence. Defaults include prefix caching, 2,048 pages of 16 tokens, length 4,096, at most eight concurrent sequences and 128 staging rows. Existing logs are protected against overwrite. To rerun a subset, choose a fresh directory and pass e.g. `--runs audit tiered-1`.
@@ -60,3 +61,31 @@ The [driver](../benchmarks/service_matrix.py) starts and stops five independent 
 4. Inspect `summary.json` for cross-run and within-mode greedy token differences. After a first different token, the two prompts no longer share the same generated prefix. Use audit comparisons or matched-prefix replay to isolate decoder error. Output differences are reported independently of timing.
 
 Outside the driver the plugin is off unless `TSA_VLLM_MODE` is explicitly set to `audit` or `tiered`. Restart without this variable for native execution. Graph tests cover the standalone operator. This service adapter requires eager execution.
+
+## Full V2-Lite-Chat serving run on RTX PRO 6000
+
+[Verified checkpoint](../benchmarks/results/pro6000/checkpoint.json) · [Worker and client report](../benchmarks/results/pro6000/service.json)
+
+The vLLM 0.32.0 HTTP service loaded all four BF16 shards (27 layers). PyTorch 2.13.0+cu130 on one RTX PRO 6000 Blackwell Server Edition. FlashInfer's default fused MoE compilation initially failed with exit 137. All five measured servers used Triton experts and TRITON_MLA with the same engine settings. After audit shutdown a port bind hit TIME_WAIT. The driver now reuses released sockets. The four timing runs used a fresh loopback port.
+
+**Audit.** All 27 layers contributed to each of 103 decode steps, including batches up to eight. Across 2,781 same-input comparisons the maximum absolute difference was 0.125. The largest mean absolute difference in any record was 0.000397 or less. All records passed the preconfigured mixed absolute and relative tolerance. There were zero invalid mappings. Of 2,347,002 cold references, 380,160 used staging and 1,966,842 used direct host reads. Both candidate servers reported all 27 active layers.
+
+**Timing.** Each run measured 24 requests at each of five workload and concurrency settings. There were 120 timed requests per run, 480 across both pairs. Each request generated 32 tokens with EOS ignored. These are local client measurements with native prefix caching enabled. The test is limited to short, synthetic retrieval requests. It measures actual model execution, including the cost of refreshing the mirror.
+
+Mean of the two run medians, ms per generated token after the first. Positive differences mean slower generation.
+
+| Workload | Concurrency | Native | Tiered | Change |
+|---|---:|---:|---:|---:|
+| Mixed length | 1 | 26.12 | 27.59 | +5.6% |
+| Mixed length | 4 | 27.73 | 29.14 | +5.1% |
+| Mixed length | 8 | 28.89 | 30.50 | +5.6% |
+| Shared prefix | 4 | 27.74 | 29.37 | +5.9% |
+| Shared prefix | 8 | 28.07 | 29.30 | +4.4% |
+
+The dense V2-Lite mirror path was slower across all five workloads. The bridge touches host memory even when the whole model and cache fit on the GPU. These results support testing an allocator with a binding memory budget. They provide no evidence for a dense serving speedup or net VRAM savings.
+
+**Output checks.** The fixed-length probe deliberately ignores EOS. The two paired comparisons differed on 71/120 and 69/120 raw token sequences. Of those, 69 and 67 first differed after EOS (ID 100001). Before EOS, each pair matched on 118/120 responses. Requests 160 (mixed, concurrency 8) and 105 (shared, concurrency 4) alternated between a bare number and a sentence giving the same number. Both first differed at the initial prefill token. Those same two prompts also varied between the two native runs and between the two tiered runs. All four runs gave the requested code on 119/120 prompts. All returned the document number 103 in place of code 2403 on one prompt.
+
+**Separate labeled probe.** All four runs produced identical token sequences across the 16 examples with normal EOS. Only 3/16 followed the exact number-only format. After examining this failure we added a secondary numeric diagnostic for a single code sentence or addition equation. It counted 16/16 correct numeric answers. Both scores are reported. These synthetic prompts do not establish general model quality.
+
+The two auxiliary reporting tests were added after the GPU run. The engine runs used the same worker code throughout. The full CUDA test pass and each of memcheck, racecheck and synccheck covered 85 tests with zero reported errors or hazards. The final local suite passed 87 tests.

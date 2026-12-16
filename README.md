@@ -31,4 +31,4 @@ python -m pytest -q tests
 python -m benchmarks.replay --seed 42
 ```
 
-[Python API](docs/runtime.md) · [vLLM integration](docs/serving.md) · [Raw results](benchmarks/results) · [MIT license](LICENSE)
+[Python API](docs/runtime.md) · [vLLM results](docs/serving.md#full-v2-lite-chat-serving-run-on-rtx-pro-6000) · [Raw results](benchmarks/results) · [MIT license](LICENSE)

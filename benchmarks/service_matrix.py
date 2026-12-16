@@ -24,7 +24,10 @@ def write(path, data):
 def server(args, mode, log):
     host = "127.0.0.1"
     with socket.socket() as check:
+        # Reuse TIME_WAIT sockets after the previous measured server exits.
+        check.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         check.bind((host, args.port))
+        check.listen(1)
     cmd = [
         sys.executable,
         "-m",
@@ -58,6 +61,8 @@ def server(args, mode, log):
         "--gpu-memory-utilization",
         "0.68",
     ]
+    if args.moe_backend:
+        cmd.extend(["--moe-backend", args.moe_backend])
     env = dict(
         os.environ,
         VLLM_PLUGINS="tiered_sparse_attention",
@@ -80,7 +85,7 @@ def server(args, mode, log):
             start_new_session=True,
         )
         try:
-            for _ in range(360):
+            for _ in range(args.startup_timeout):
                 if proc.poll() is not None:
                     raise RuntimeError(f"vLLM exited early, inspect {log}")
                 try:
@@ -176,6 +181,17 @@ if __name__ == "__main__":
     )
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--port", type=int, default=8106)
+    p.add_argument(
+        "--moe-backend",
+        choices=["triton"],
+        help="pin the same expert backend across all servers",
+    )
+    p.add_argument(
+        "--startup-timeout",
+        type=int,
+        default=900,
+        help="maximum startup polls, one per second",
+    )
     p.add_argument("--layers", type=int, default=27)
     p.add_argument(
         "--runs",

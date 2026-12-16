@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -74,6 +75,16 @@ def collect(port, model):
     return rows
 
 
+def numeric_match(row):
+    """Secondary diagnostic. Keep exact format compliance as a separate metric."""
+    text = row["answer"].strip()
+    if row["task"] == "retrieval":
+        m = re.fullmatch(r"(?:The access code is )?([0-9]+)\.?", text)
+    else:
+        m = re.fullmatch(r"(?:[0-9]+ \+ [0-9]+ = )?([0-9]+)\.?", text)
+    return m is not None and m.group(1) == row["target"]
+
+
 def compare(reference, trial):
     results = {}
     for a, b in zip(reference, trial, strict=True):
@@ -81,11 +92,20 @@ def compare(reference, trial):
             raise ValueError("different examples")
         r = results.setdefault(
             a["task"],
-            dict(count=0, native_correct=0, candidate_correct=0, differences=[]),
+            dict(
+                count=0,
+                native_correct=0,
+                candidate_correct=0,
+                native_numeric=0,
+                candidate_numeric=0,
+                differences=[],
+            ),
         )
         r["count"] += 1
         r["native_correct"] += int(a["correct"])
         r["candidate_correct"] += int(b["correct"])
+        r["native_numeric"] += int(numeric_match(a))
+        r["candidate_numeric"] += int(numeric_match(b))
         if a["ids"] != b["ids"]:
             n = min(len(a["ids"]), len(b["ids"]))
             j = next((i for i in range(n) if a["ids"][i] != b["ids"][i]), n)

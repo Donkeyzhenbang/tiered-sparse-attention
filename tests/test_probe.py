@@ -102,3 +102,21 @@ def test_quality_reports_first_difference(monkeypatch):
     assert diff[0]["step"] == 1 and diff[0]["native_gap"] == 0.125
     with pytest.raises(ValueError):
         qa.compare(rows, [dict(rows[0], prompt_hash="wrong")])
+
+
+def test_numeric_diagnostic():
+    from benchmarks.quality_probe import numeric_match
+
+    row = dict(task="retrieval", answer="The access code is 3000.", target="3000")
+    assert numeric_match(row)
+    for bad in ["30000", "3000.5", "3001 or 3000", "-3000", "3000 is incorrect"]:
+        assert not numeric_match(dict(row, answer=bad))
+    assert numeric_match(dict(task="addition", answer="78 + 29 = 107", target="107"))
+
+
+def test_forced_tail():
+    from benchmarks.service_report import answer
+
+    assert answer([2, 3, 9, 11, 9], 9) == [2, 3]
+    assert answer([2, 3, 11], 9) == [2, 3, 11]
+    assert answer([9, 11], 9) == []

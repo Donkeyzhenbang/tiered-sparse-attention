@@ -1,0 +1,773 @@
+{
+  "audit": {
+    "layers": 27,
+    "decode_steps": 103,
+    "records": 2781,
+    "largest_batch": 8,
+    "cold_occurrences": 2347002,
+    "staged_occurrences": 380160,
+    "direct_occurrences": 1966842,
+    "max_abs": 0.125,
+    "per_layer": {
+      "0": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.0078125
+      },
+      "1": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.0078125
+      },
+      "2": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.0078125
+      },
+      "3": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.0078125
+      },
+      "4": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.015625
+      },
+      "5": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.015625
+      },
+      "6": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.015625
+      },
+      "7": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.03125
+      },
+      "8": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.03125
+      },
+      "9": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.03125
+      },
+      "10": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.03125
+      },
+      "11": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.03125
+      },
+      "12": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.03125
+      },
+      "13": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.0625
+      },
+      "14": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.03125
+      },
+      "15": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.03125
+      },
+      "16": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.015625
+      },
+      "17": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.03125
+      },
+      "18": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.03125
+      },
+      "19": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.125
+      },
+      "20": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.0625
+      },
+      "21": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.0625
+      },
+      "22": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.0625
+      },
+      "23": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.0625
+      },
+      "24": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.125
+      },
+      "25": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.0625
+      },
+      "26": {
+        "steps": 103,
+        "cold": 86926,
+        "staged": 14080,
+        "max_abs": 0.0625
+      }
+    }
+  },
+  "eos": 100001,
+  "runs": {
+    "off-1": {
+      "worker": {
+        "native": true
+      },
+      "mixed": [
+        {
+          "concurrency": 1,
+          "requests": 24,
+          "numeric": 23,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 65.79282693564892,
+            "p95": 72.89168238639832
+          },
+          "tpot_ms": {
+            "median": 25.705003810505715,
+            "p95": 26.265129086471372
+          },
+          "latency_ms": {
+            "median": 860.996674746275,
+            "p95": 886.6475038230419
+          },
+          "generated_tokens_per_second": 36.96433042829519
+        },
+        {
+          "concurrency": 4,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 101.1577621102333,
+            "p95": 119.52567100524902
+          },
+          "tpot_ms": {
+            "median": 28.016919931096417,
+            "p95": 29.89892745690961
+          },
+          "latency_ms": {
+            "median": 970.9252826869488,
+            "p95": 1004.6131052076817
+          },
+          "generated_tokens_per_second": 131.90188563223643
+        },
+        {
+          "concurrency": 8,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 127.41059064865112,
+            "p95": 167.52956062555313
+          },
+          "tpot_ms": {
+            "median": 28.909732377336873,
+            "p95": 29.891769972539716
+          },
+          "latency_ms": {
+            "median": 1023.0033993721008,
+            "p95": 1063.5647848248482
+          },
+          "generated_tokens_per_second": 248.73691241031165
+        }
+      ],
+      "shared": [
+        {
+          "concurrency": 4,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 116.03738367557526,
+            "p95": 123.64398315548897
+          },
+          "tpot_ms": {
+            "median": 27.365730654808782,
+            "p95": 28.289831934436673
+          },
+          "latency_ms": {
+            "median": 962.3081088066101,
+            "p95": 972.4199660122395
+          },
+          "generated_tokens_per_second": 132.80377476964588
+        },
+        {
+          "concurrency": 8,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 117.95204132795334,
+            "p95": 121.00604176521301
+          },
+          "tpot_ms": {
+            "median": 27.54533681417665,
+            "p95": 28.432005715946996
+          },
+          "latency_ms": {
+            "median": 971.8724824488163,
+            "p95": 979.0851958096027
+          },
+          "generated_tokens_per_second": 263.47988851873475
+        }
+      ]
+    },
+    "tiered-1": {
+      "worker": {
+        "active_layers": 27
+      },
+      "mixed": [
+        {
+          "concurrency": 1,
+          "requests": 24,
+          "numeric": 23,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 73.78306239843369,
+            "p95": 80.05959540605545
+          },
+          "tpot_ms": {
+            "median": 27.3810476064682,
+            "p95": 27.759334973750576
+          },
+          "latency_ms": {
+            "median": 921.7958301305771,
+            "p95": 938.1917491555214
+          },
+          "generated_tokens_per_second": 34.638161934186435
+        },
+        {
+          "concurrency": 4,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 111.61937937140465,
+            "p95": 120.84614858031273
+          },
+          "tpot_ms": {
+            "median": 28.840951020679167,
+            "p95": 30.14062933864132
+          },
+          "latency_ms": {
+            "median": 997.3092917352915,
+            "p95": 1015.6334415078163
+          },
+          "generated_tokens_per_second": 128.2632338768999
+        },
+        {
+          "concurrency": 8,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 145.8730399608612,
+            "p95": 178.24042215943336
+          },
+          "tpot_ms": {
+            "median": 30.179747170017613,
+            "p95": 31.12126490281474
+          },
+          "latency_ms": {
+            "median": 1072.9528404772282,
+            "p95": 1111.4252656698227
+          },
+          "generated_tokens_per_second": 237.45891270166072
+        }
+      ],
+      "shared": [
+        {
+          "concurrency": 4,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 125.78320875763893,
+            "p95": 635.4031786322594
+          },
+          "tpot_ms": {
+            "median": 29.304965068736387,
+            "p95": 30.19961113891294
+          },
+          "latency_ms": {
+            "median": 1021.051712334156,
+            "p95": 1538.154635578394
+          },
+          "generated_tokens_per_second": 115.6987585123943
+        },
+        {
+          "concurrency": 8,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 130.4150465875864,
+            "p95": 132.37297907471657
+          },
+          "tpot_ms": {
+            "median": 29.204388419466635,
+            "p95": 30.299522823864415
+          },
+          "latency_ms": {
+            "median": 1036.7607194930315,
+            "p95": 1046.600166708231
+          },
+          "generated_tokens_per_second": 246.56517210716137
+        }
+      ]
+    },
+    "tiered-2": {
+      "worker": {
+        "active_layers": 27
+      },
+      "mixed": [
+        {
+          "concurrency": 1,
+          "requests": 24,
+          "numeric": 23,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 72.72076979279518,
+            "p95": 83.11588689684868
+          },
+          "tpot_ms": {
+            "median": 27.789442769942745,
+            "p95": 28.76092493534088
+          },
+          "latency_ms": {
+            "median": 936.062989756465,
+            "p95": 965.9503251314163
+          },
+          "generated_tokens_per_second": 34.10139908162076
+        },
+        {
+          "concurrency": 4,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 114.5439874380827,
+            "p95": 119.05708536505699
+          },
+          "tpot_ms": {
+            "median": 29.432400580375425,
+            "p95": 30.498501394064196
+          },
+          "latency_ms": {
+            "median": 1023.1339633464813,
+            "p95": 1033.961195498705
+          },
+          "generated_tokens_per_second": 124.74726774627536
+        },
+        {
+          "concurrency": 8,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 136.28578558564186,
+            "p95": 189.20272961258888
+          },
+          "tpot_ms": {
+            "median": 30.812634455580866,
+            "p95": 31.568176924220978
+          },
+          "latency_ms": {
+            "median": 1084.2245370149612,
+            "p95": 1143.9341567456722
+          },
+          "generated_tokens_per_second": 233.6882383436593
+        }
+      ],
+      "shared": [
+        {
+          "concurrency": 4,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 124.05982986092567,
+            "p95": 138.449065387249
+          },
+          "tpot_ms": {
+            "median": 29.426696199563242,
+            "p95": 30.63091623686975
+          },
+          "latency_ms": {
+            "median": 1035.2715980261564,
+            "p95": 1061.5319311618805
+          },
+          "generated_tokens_per_second": 123.1474630543284
+        },
+        {
+          "concurrency": 8,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 138.14882561564445,
+            "p95": 142.76311546564102
+          },
+          "tpot_ms": {
+            "median": 29.389699440329302,
+            "p95": 30.5368994032183
+          },
+          "latency_ms": {
+            "median": 1047.3872534930706,
+            "p95": 1054.0578104555607
+          },
+          "generated_tokens_per_second": 243.8647910280599
+        }
+      ]
+    },
+    "off-2": {
+      "worker": {
+        "native": true
+      },
+      "mixed": [
+        {
+          "concurrency": 1,
+          "requests": 24,
+          "numeric": 23,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 68.0672824382782,
+            "p95": 73.78938421607018
+          },
+          "tpot_ms": {
+            "median": 26.53309871112147,
+            "p95": 27.0733964299002
+          },
+          "latency_ms": {
+            "median": 888.4900584816933,
+            "p95": 908.8609181344509
+          },
+          "generated_tokens_per_second": 35.85160928879267
+        },
+        {
+          "concurrency": 4,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 103.93333621323109,
+            "p95": 121.49368226528168
+          },
+          "tpot_ms": {
+            "median": 27.439077054300615,
+            "p95": 28.607414975281685
+          },
+          "latency_ms": {
+            "median": 953.6371640861034,
+            "p95": 980.1572039723396
+          },
+          "generated_tokens_per_second": 133.26657564460936
+        },
+        {
+          "concurrency": 8,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 142.17442274093628,
+            "p95": 180.71697279810905
+          },
+          "tpot_ms": {
+            "median": 28.86488270615378,
+            "p95": 30.45864499384357
+          },
+          "latency_ms": {
+            "median": 1039.354883134365,
+            "p95": 1075.5419507622719
+          },
+          "generated_tokens_per_second": 245.20683266762788
+        }
+      ],
+      "shared": [
+        {
+          "concurrency": 4,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 114.93248492479324,
+            "p95": 127.19275057315826
+          },
+          "tpot_ms": {
+            "median": 28.111352795554744,
+            "p95": 29.126278455218962
+          },
+          "latency_ms": {
+            "median": 984.6137166023254,
+            "p95": 995.2226877212524
+          },
+          "generated_tokens_per_second": 129.83908900029704
+        },
+        {
+          "concurrency": 8,
+          "requests": 24,
+          "numeric": 24,
+          "ended": 24,
+          "ttft_ms": {
+            "median": 120.6925343722105,
+            "p95": 124.96503069996834
+          },
+          "tpot_ms": {
+            "median": 28.599160032406928,
+            "p95": 29.579338046812243
+          },
+          "latency_ms": {
+            "median": 1005.5311247706413,
+            "p95": 1031.471312046051
+          },
+          "generated_tokens_per_second": 253.12238211054208
+        }
+      ]
+    }
+  },
+  "pairs": {
+    "off-1_vs_tiered-1": {
+      "counts": {
+        "requests": 120,
+        "after_eos_only": 69,
+        "same": 49,
+        "before_or_at_eos": 2
+      },
+      "examples": [
+        {
+          "scenario": "mixed",
+          "concurrency": 8,
+          "request": 160,
+          "first": 0,
+          "a": " The access code is 2460.",
+          "b": " 2460"
+        },
+        {
+          "scenario": "shared",
+          "concurrency": 4,
+          "request": 105,
+          "first": 0,
+          "a": " 2405",
+          "b": " The access code is 2405."
+        }
+      ],
+      "quality": {
+        "retrieval": {
+          "count": 8,
+          "native_correct": 0,
+          "candidate_correct": 0,
+          "native_numeric": 8,
+          "candidate_numeric": 8,
+          "differences": []
+        },
+        "addition": {
+          "count": 8,
+          "native_correct": 3,
+          "candidate_correct": 3,
+          "native_numeric": 8,
+          "candidate_numeric": 8,
+          "differences": []
+        }
+      }
+    },
+    "off-2_vs_tiered-2": {
+      "counts": {
+        "requests": 120,
+        "after_eos_only": 67,
+        "same": 51,
+        "before_or_at_eos": 2
+      },
+      "examples": [
+        {
+          "scenario": "mixed",
+          "concurrency": 8,
+          "request": 160,
+          "first": 0,
+          "a": " 2460",
+          "b": " The access code is 2460."
+        },
+        {
+          "scenario": "shared",
+          "concurrency": 4,
+          "request": 105,
+          "first": 0,
+          "a": " The access code is 2405.",
+          "b": " 2405"
+        }
+      ],
+      "quality": {
+        "retrieval": {
+          "count": 8,
+          "native_correct": 0,
+          "candidate_correct": 0,
+          "native_numeric": 8,
+          "candidate_numeric": 8,
+          "differences": []
+        },
+        "addition": {
+          "count": 8,
+          "native_correct": 3,
+          "candidate_correct": 3,
+          "native_numeric": 8,
+          "candidate_numeric": 8,
+          "differences": []
+        }
+      }
+    },
+    "off-1_vs_off-2": {
+      "counts": {
+        "requests": 120,
+        "same": 106,
+        "after_eos_only": 12,
+        "before_or_at_eos": 2
+      },
+      "examples": [
+        {
+          "scenario": "mixed",
+          "concurrency": 8,
+          "request": 160,
+          "first": 0,
+          "a": " The access code is 2460.",
+          "b": " 2460"
+        },
+        {
+          "scenario": "shared",
+          "concurrency": 4,
+          "request": 105,
+          "first": 0,
+          "a": " 2405",
+          "b": " The access code is 2405."
+        }
+      ],
+      "quality": {
+        "retrieval": {
+          "count": 8,
+          "native_correct": 0,
+          "candidate_correct": 0,
+          "native_numeric": 8,
+          "candidate_numeric": 8,
+          "differences": []
+        },
+        "addition": {
+          "count": 8,
+          "native_correct": 3,
+          "candidate_correct": 3,
+          "native_numeric": 8,
+          "candidate_numeric": 8,
+          "differences": []
+        }
+      }
+    },
+    "tiered-1_vs_tiered-2": {
+      "counts": {
+        "requests": 120,
+        "same": 102,
+        "after_eos_only": 16,
+        "before_or_at_eos": 2
+      },
+      "examples": [
+        {
+          "scenario": "mixed",
+          "concurrency": 8,
+          "request": 160,
+          "first": 0,
+          "a": " 2460",
+          "b": " The access code is 2460."
+        },
+        {
+          "scenario": "shared",
+          "concurrency": 4,
+          "request": 105,
+          "first": 0,
+          "a": " The access code is 2405.",
+          "b": " 2405"
+        }
+      ],
+      "quality": {
+        "retrieval": {
+          "count": 8,
+          "native_correct": 0,
+          "candidate_correct": 0,
+          "native_numeric": 8,
+          "candidate_numeric": 8,
+          "differences": []
+        },
+        "addition": {
+          "count": 8,
+          "native_correct": 3,
+          "candidate_correct": 3,
+          "native_numeric": 8,
+          "candidate_numeric": 8,
+          "differences": []
+        }
+      }
+    }
+  }
+}

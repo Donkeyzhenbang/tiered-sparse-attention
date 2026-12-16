@@ -1,0 +1,68 @@
+{
+  "revision": "85864749cd611b4353ce1decdb286193298f64c7",
+  "layer": 0,
+  "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "torch": "2.12.1+cu130",
+  "tokens": 8192,
+  "query_positions": [
+    31,
+    128,
+    4096,
+    8191
+  ],
+  "scale": 0.11472138679292612,
+  "results": [
+    {
+      "budget": 0,
+      "stats": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_abs_latent": 1.1920928955078125e-06,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_relative_l2_vs_expanded": 0.003334133420139551,
+      "projected_cosine_min": 0.9999909400939941
+    },
+    {
+      "budget": 16,
+      "stats": [
+        8176,
+        12386,
+        64,
+        0
+      ],
+      "max_abs_latent": 1.1920928955078125e-06,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_relative_l2_vs_expanded": 0.003334133420139551,
+      "projected_cosine_min": 0.9999909400939941
+    },
+    {
+      "budget": 128,
+      "stats": [
+        8176,
+        12386,
+        385,
+        0
+      ],
+      "max_abs_latent": 1.1920928955078125e-06,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_relative_l2_vs_expanded": 0.003334133420139551,
+      "projected_cosine_min": 0.9999909400939941
+    },
+    {
+      "budget": 8176,
+      "stats": [
+        8176,
+        12386,
+        8291,
+        0
+      ],
+      "max_abs_latent": 1.1920928955078125e-06,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_relative_l2_vs_expanded": 0.003334133420139551,
+      "projected_cosine_min": 0.9999909400939941
+    }
+  ]
+}
