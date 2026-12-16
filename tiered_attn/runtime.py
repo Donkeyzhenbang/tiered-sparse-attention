@@ -54,7 +54,7 @@ def _library(arch):
     lib.mapped.argtypes = [ptr, ct.POINTER(ptr)]
     lib.plan.argtypes = [ptr] * 11 + [num] * 7
     lib.attention.argtypes = [ptr] * 10 + [num] * 8
-    lib.mla.argtypes = [ptr] * 10 + [num] * 8 + [ct.c_float]
+    lib.mla.argtypes = [ptr] * 10 + [num] * 8 + [ct.c_float, ptr]
     lib.refresh.argtypes = [ptr] * 4 + [num] * 4 + [ptr]
     lib.map_pages.argtypes = [ptr] * 5 + [num] * 7
     return lib
@@ -88,6 +88,9 @@ class TieredAttention:
     are masked and counted. Inputs must not alias plan buffers. Do not resize
     the pools, or mutate host memory while any GPU work may still read it.
     """
+
+    sink = None
+    cold_shape = None
 
     def _layout(self, hot, cold):
         if (
@@ -123,11 +126,12 @@ class TieredAttention:
             raise ValueError("group_heads must be 8, 16, 32 or 64")
         self.group_heads = group_heads
         d, row, dtype = self._layout(hot, cold)
-        self.width = math.prod(row) * hot.element_size() // 2
+        cold_row = self.cold_shape or row
+        self.width = math.prod(cold_row) * hot.element_size() // 2
         if len(hot) + len(cold) >= 2**31 - 1:
             raise ValueError("total row count must fit int32")
         _validate(hot, (len(hot), *row), hot.device, dtype)
-        _validate(cold, (len(cold), *row), torch.device("cpu"), dtype)
+        _validate(cold, (len(cold), *cold_row), torch.device("cpu"), dtype)
         if len(cold) and not cold.is_pinned():
             raise ValueError("cold pool must be pinned")
         if any(type(x) is not int for x in (batch, heads, topk, budget)):
@@ -165,7 +169,7 @@ class TieredAttention:
             return torch.empty(shape, dtype=dtype, device=self.device)
 
         self.table = 1 << (2 * n - 1).bit_length()
-        self.stage = alloc(budget, *row, dtype=dtype)
+        self.stage = alloc(budget, *cold_row, dtype=dtype)
         self.admitted = alloc(budget)
         self.stats = alloc(4)
         self.parts = alloc(
@@ -212,19 +216,14 @@ class TieredAttention:
         return sum(
             t.nbytes
             for t in vars(self).values()
-            if isinstance(t, torch.Tensor) and t is not self.hot and t is not self.cold
+            if isinstance(t, torch.Tensor)
+            and t is not self.hot
+            and t is not self.cold
+            and t is not self.sink
         )
 
-    def __call__(self, q, ids):
-        b, h, k, d = self.batch, self.heads, self.topk, self.d
-        if (
-            self.device.index != torch.cuda.current_device()
-            or self._storage() != self._initial_state
-        ):
-            raise ValueError("device, config or storage changed since plan creation")
-        _validate(q, (b, h, self.qdim), self.device, torch.bfloat16)
-        _validate(ids, (b, k), self.device, torch.int32)
-        s = torch.cuda.current_stream().cuda_stream
+    def _route(self, ids, s, stage):
+        b, k = self.batch, self.topk
         hot, cold = len(self.hot), len(self.cold)
         self.stats.zero_()
         route = ids
@@ -246,17 +245,31 @@ class TieredAttention:
                     self.stats.data_ptr(),
                     hist,
                     self.host,
-                    self.stage.data_ptr(),
+                    stage.data_ptr(),
                     b * k,
                     hot,
                     cold,
                     self.table,
                     self.budget,
                     self.width,
-                    2 if h <= self.group_heads else 1,
+                    2 if self.heads <= self.group_heads else 1,
                 )
             )
             route = self.tags
+        return route
+
+    def __call__(self, q, ids):
+        b, h, k, d = self.batch, self.heads, self.topk, self.d
+        if (
+            self.device.index != torch.cuda.current_device()
+            or self._storage() != self._initial_state
+        ):
+            raise ValueError("device, config or storage changed since plan creation")
+        _validate(q, (b, h, self.qdim), self.device, torch.bfloat16)
+        _validate(ids, (b, k), self.device, torch.int32)
+        s = torch.cuda.current_stream().cuda_stream
+        hot, cold = len(self.hot), len(self.cold)
+        route = self._route(ids, s, self.stage)
         args = (
             s,
             q.data_ptr(),
@@ -279,7 +292,12 @@ class TieredAttention:
         else:
             _check(
                 self.lib.mla(
-                    *args, self.width, not self.budget, self.group_heads, self.scale
+                    *args,
+                    self.width,
+                    not self.budget,
+                    self.group_heads,
+                    self.scale,
+                    self.sink.data_ptr() if self.sink is not None else None,
                 )
             )
         return self.out, self.lse
@@ -329,3 +347,48 @@ class TieredMLA(TieredAttention):
         if hot.dtype == torch.uint8:
             return 512, (656,), torch.uint8
         raise ValueError("expected BF16 latent rows or uint8 DSV3.2 rows")
+
+
+class TieredV41(TieredMLA):
+    """Mixed V4.1 window and compressed pool. Returns output and sink-inclusive ln LSE.
+
+    Supply a finite FP32 natural-log sink per head and BF16 post-RoPE queries.
+    The caller applies inverse RoPE and the grouped output projection.
+    """
+
+    cold_shape = (288,)
+
+    def __init__(
+        self,
+        window,
+        compressed,
+        batch,
+        heads,
+        topk,
+        budget,
+        *,
+        sink,
+        policy="fanout",
+        group_heads=None,
+    ):
+        _validate(sink, (heads,), window.device, torch.float32)
+        self.sink = sink
+        super().__init__(
+            window,
+            compressed,
+            batch,
+            heads,
+            topk,
+            budget,
+            scale=512**-0.5,
+            policy=policy,
+            group_heads=group_heads,
+        )
+
+    def _layout(self, hot, cold):
+        if hot.ndim != 2 or cold.ndim != 2 or not hot.is_cuda or self.group_heads > 32:
+            raise ValueError(
+                "expected 2D V4.1 pools with CUDA window and group_heads <=32"
+            )
+        self.qdim = 512
+        return 512, (528,), torch.uint8

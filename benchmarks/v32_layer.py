@@ -19,7 +19,7 @@ bf = torch.bfloat16
 fp8 = torch.float8_e4m3fn
 
 
-def read(cache, name, start, stop, digest):
+def read(cache, name, start, stop, digest, url=URL):
     import requests
     from requests.adapters import HTTPAdapter
 
@@ -33,7 +33,7 @@ def read(cache, name, start, stop, digest):
             for lo in range(start, stop, 8 << 20):
                 hi = min(stop, lo + (8 << 20)) - 1
                 with http.get(
-                    URL,
+                    url,
                     headers={"Range": f"bytes={lo}-{hi}"},
                     timeout=(15, 90),
                     stream=True,
@@ -170,7 +170,7 @@ def rms(x, w):
 
 
 @torch.inference_mode()
-def run(cache, n):
+def run(cache, n, sweep=False, engine=False):
     torch.manual_seed(17)
     torch.backends.cuda.matmul.allow_tf32 = False
     w = weights(cache)
@@ -210,18 +210,28 @@ def run(cache, n):
         return project(value, w, "o_proj").float()
 
     ref_o = finish(ref)
+    if engine:
+        from benchmarks.v32_engine import compare
+
+        return compare(query, packed, ids, scale, ref, REV)
     hot = packed[:512]
     cold = packed[512:].cpu().pin_memory()
     results = []
     plans = []
     graphs = []
     full = min(n - 512, ids.numel())
+    extra = (
+        [(policy, b) for b in (1024, 2048, 3072) for policy in ("first", "fanout")]
+        if sweep
+        else []
+    )
     for policy, budget in [
         ("device", 0),
         ("direct", 0),
         ("first", 128),
         ("fanout", 128),
         ("fanout", 512),
+        *extra,
         ("full", full),
     ]:
         plan = TieredMLA(
@@ -285,6 +295,16 @@ if __name__ == "__main__":
         "--cache", type=Path, default=Path.home() / ".cache" / "tiered_attn" / REV
     )
     parser.add_argument("--tokens", type=int, default=4096, choices=[4096, 8192, 16384])
+    parser.add_argument(
+        "--sweep", action="store_true", help="compare larger fixed staging budgets"
+    )
+    parser.add_argument(
+        "--engine",
+        action="store_true",
+        help="benchmark vLLM's FlashInfer call on SM120",
+    )
     args = parser.parse_args()
     with torch.cuda.stream(torch.cuda.Stream()):
-        print(json.dumps(run(args.cache, args.tokens), indent=2))
+        print(
+            json.dumps(run(args.cache, args.tokens, args.sweep, args.engine), indent=2)
+        )

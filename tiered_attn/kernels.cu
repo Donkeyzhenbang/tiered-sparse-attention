@@ -205,10 +205,16 @@ __global__ void partial(const BF* q, const BF* hot_kv, const BF* host,
   }
 }
 
-template <int D>
-__global__ void combine(const float* parts, float* out, float* lse, int splits) {
+template <int D, bool Sink = false>
+__global__ void combine(const float* parts, float* out, float* lse, int splits,
+                        const float* sink = nullptr, int heads = 0) {
   const int bh = blockIdx.x, d = threadIdx.x;
   float m = -INFINITY, l = 0, numerator = 0;
+  // One virtual position with a zero value per head, counted only at merge.
+  if constexpr (Sink) {
+    m = sink[bh % heads];
+    l = m == -INFINITY ? 0 : 1;
+  }
   for (int i = 0; i < splits; ++i) {
     const float* part = parts + (size_t(bh) * splits + i) * (D + 1);
     const float x = part[D];

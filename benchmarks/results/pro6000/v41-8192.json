@@ -1,0 +1,145 @@
+{
+  "device": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "torch": "2.12.1+cu130",
+  "revision": "314113f8a7dadb388215396ba5fbee2c610a04d6",
+  "tokens": 8192,
+  "layer": 2,
+  "seed": 17,
+  "inputs": "synthetic hidden states",
+  "window": 128,
+  "compressed_topk": 512,
+  "distinct_compressed": 1701,
+  "index_sha256": "804ff6a03da1db2cf3fb1a1ac762556a8a3ecb579c11aa67c911202b78939188",
+  "results": [
+    {
+      "policy": "direct",
+      "budget": 0,
+      "stats": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_abs_latent": 3.2782554626464844e-07,
+      "max_abs_lse": 4.76837158203125e-07,
+      "projected_cosine_min": 0.9999999403953552,
+      "round_us": [
+        304.2,
+        303.8,
+        301.73,
+        303.54,
+        302.88,
+        304.25,
+        302.51,
+        302.89,
+        302.54,
+        303.35
+      ],
+      "median_us": 303.12
+    },
+    {
+      "policy": "first",
+      "budget": 128,
+      "stats": [
+        1701,
+        2048,
+        148,
+        0
+      ],
+      "max_abs_latent": 3.2782554626464844e-07,
+      "max_abs_lse": 4.76837158203125e-07,
+      "projected_cosine_min": 0.9999999403953552,
+      "round_us": [
+        313.16,
+        314.94,
+        314.73,
+        313.38,
+        313.37,
+        314.97,
+        311.57,
+        314.04,
+        313.38,
+        312.63
+      ],
+      "median_us": 313.38
+    },
+    {
+      "policy": "fanout",
+      "budget": 128,
+      "stats": [
+        1701,
+        2048,
+        280,
+        0
+      ],
+      "max_abs_latent": 3.2782554626464844e-07,
+      "max_abs_lse": 4.76837158203125e-07,
+      "projected_cosine_min": 0.9999999403953552,
+      "round_us": [
+        316.28,
+        316.21,
+        316.68,
+        315.57,
+        316.02,
+        316.14,
+        315.4,
+        315.53,
+        316.67,
+        315.03
+      ],
+      "median_us": 316.08
+    },
+    {
+      "policy": "fanout",
+      "budget": 512,
+      "stats": [
+        1701,
+        2048,
+        859,
+        0
+      ],
+      "max_abs_latent": 3.2782554626464844e-07,
+      "max_abs_lse": 4.76837158203125e-07,
+      "projected_cosine_min": 0.9999999403953552,
+      "round_us": [
+        305.88,
+        305.48,
+        306.0,
+        304.72,
+        305.97,
+        306.08,
+        305.88,
+        305.95,
+        305.23,
+        305.6
+      ],
+      "median_us": 305.88
+    },
+    {
+      "policy": "full",
+      "budget": 2048,
+      "stats": [
+        1701,
+        2048,
+        2048,
+        0
+      ],
+      "max_abs_latent": 3.2782554626464844e-07,
+      "max_abs_lse": 4.76837158203125e-07,
+      "projected_cosine_min": 0.9999999403953552,
+      "round_us": [
+        283.01,
+        283.09,
+        282.93,
+        282.87,
+        283.36,
+        282.63,
+        282.7,
+        282.61,
+        282.91,
+        282.61
+      ],
+      "median_us": 282.89
+    }
+  ]
+}

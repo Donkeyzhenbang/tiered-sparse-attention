@@ -6,6 +6,14 @@ The runtime counts references across queries on the GPU, stages the most reused 
 
 [中文调研与设计](docs/research.zh-CN.md) · [CUDA kernels](tiered_attn/kernels.cu) · [Tests](tests/test_runtime.py) · [Raw measurements](benchmarks/results)
 
+## DeepSeek experiments
+
+[RTX PRO 6000 measurements](docs/pro6000.md) · [Serving protocol](docs/serving.md)
+
+* **V4.1-Flash** — `TieredV41` reads a 528-byte FP8 window on GPU and 288-byte FP4 compressed rows from pinned DRAM. One sink per head enters the final reduction. The layer 2 fixture uses checkpoint attention weights with synthetic hidden states.
+* **V3.2** — Layer 0 checkpoint projections and indexer select 2,048 positions per query. At 16K, our gather plus vLLM's FlashInfer call took 86.62 µs versus 36.91 µs with all rows on device. The two paths agreed at zero tolerance. These are isolated graph replays.
+* **V2-Lite-Chat** — The optional vLLM bridge exercises paged dense MLA in a running worker. GPU pages remain allocated for native prefill. The bridge mirrors selected pages to validate the data path.
+
 ## Run locally
 
 Use Linux or WSL2 with a CUDA-enabled PyTorch installation, a GPU with mapped pinned host memory, and an `nvcc` on PATH that supports the GPU architecture. The first plan compiles the packaged CUDA source into a shared library under the user's cache directory. Construct and warm up the plan outside graph capture.
@@ -118,6 +126,6 @@ For a local index trace use `python -m benchmarks.replay --trace ids.pt --batch 
 
 ## Next experiment
 
-Measure reuse on anonymized layer traces, then compare direct, bounded and full staging at fixed inputs on RTX PRO 6000. Compare wide head groups with smaller ones using compressed latent KV. Keep the all-unique and high-head-count cases as regression controls.
+Measure reuse across layers on anonymized request traces. Test whether a serving allocator can release cold pages without delaying prefill or prefix sharing. Keep the all-unique and high-head-count cases as regression controls.
 
 MIT licensed. See [LICENSE](LICENSE).

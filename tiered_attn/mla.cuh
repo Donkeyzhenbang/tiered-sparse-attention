@@ -16,12 +16,29 @@ __device__ float latent(const BF* row, int col) {
   }
 }
 
-template <bool Packed, int R>
+// Shared K=V in V4.1. The raw window uses E4M3 and E8M0 scales.
+// The host pool stores two E2M1 values per byte and one E4M3 scale per 16.
+__device__ float mixed_value(const BF* row, int col, bool compressed) {
+  auto bytes = reinterpret_cast<const unsigned char*>(row);
+  if (!compressed) {
+    float x = __half2float(__nv_cvt_fp8_to_halfraw(bytes[col], __NV_E4M3));
+    return x * exp2f(float(bytes[512 + col / 32]) - 127.f);
+  }
+  int code = (bytes[col / 2] >> (4 * (col & 1))) & 15;
+  int mag = code & 7;
+  float x = mag < 2 ? 0.5f * mag : float(2 + (mag & 1)) * float(1 << (mag / 2 - 1)) * 0.5f;
+  float scale = __half2float(__nv_cvt_fp8_to_halfraw(bytes[256 + col / 16], __NV_E4M3));
+  return (code & 8 ? -x : x) * scale;
+}
+
+template <bool Packed, int R, bool Mixed = false>
 __global__ void mla_partial(const BF* q, const BF* hot_kv, const BF* host,
                             const BF* stage, const int* route, float* parts,
                             int H, int K, int hot, int cold, int* stats,
                             int direct, float scale) {
-  constexpr int Width = Packed ? 328 : 576;
+  constexpr int Width = Mixed ? 264 : (Packed ? 328 : 576);
+  constexpr int ColdWidth = Mixed ? 144 : Width;
+  constexpr int Q = Mixed ? 16 : 18;
   constexpr int Rotary = Packed ? 264 : 512;
   constexpr int Tile = 16;
   __shared__ __align__(16) BF tile[Tile][Width];
@@ -29,15 +46,15 @@ __global__ void mla_partial(const BF* q, const BF* hot_kv, const BF* host,
   int b = blockIdx.z;
   int first = blockIdx.y * (8 * R) + threadIdx.x / 32;
   int lane = threadIdx.x % 32;
-  float query[R][18] = {}, acc[R][16] = {}, peak[R], denom[R] = {};
+  float query[R][Q] = {}, acc[R][16] = {}, peak[R], denom[R] = {};
 #pragma unroll
   for (int t = 0; t < R; ++t) {
     peak[t] = -INFINITY;
     int head = first + 8 * t;
     if (head >= H) continue;
-    const BF* src = q + (size_t(b) * H + head) * 576;
+    const BF* src = q + (size_t(b) * H + head) * (32 * Q);
 #pragma unroll
-    for (int j = 0; j < 18; ++j) query[t][j] = float(src[lane + 32 * j]);
+    for (int j = 0; j < Q; ++j) query[t][j] = float(src[lane + 32 * j]);
   }
   int stop = min(K, (int(blockIdx.x) + 1) * kSplit);
   for (int start = blockIdx.x * kSplit; start < stop; start += Tile) {
@@ -52,29 +69,36 @@ __global__ void mla_partial(const BF* q, const BF* hot_kv, const BF* host,
           tag = ~(tag - hot);
         }
       }
-      if (lane == 0) valid[r] = tag != kSkip;
+      const bool compressed = Mixed && (tag < 0 || tag >= hot);
+      if (lane == 0) valid[r] = tag == kSkip ? 0 : (compressed ? 2 : 1);
       if (tag == kSkip) continue;
       const BF* src;
-      if (tag < 0) src = host + size_t(~tag) * Width;
+      if (tag < 0) src = host + size_t(~tag) * ColdWidth;
       else if (tag < hot) src = hot_kv + size_t(tag) * Width;
-      else src = stage + size_t(tag - hot) * Width;
-      for (int j = lane; j < Width / 8; j += 32)
+      else src = stage + size_t(tag - hot) * ColdWidth;
+      for (int j = lane; j < (compressed ? ColdWidth : Width) / 8; j += 32)
         reinterpret_cast<int4*>(tile[r])[j] = reinterpret_cast<const int4*>(src)[j];
     }
     __syncthreads();
     for (int r = 0; r < Tile; ++r) {
       if (!valid[r]) continue;
-      float kv[18];
+      float kv[Q];
 #pragma unroll
-      for (int j = 0; j < 16; ++j) kv[j] = latent<Packed>(tile[r], lane + j * 32);
-      kv[16] = float(tile[r][Rotary + lane]);
-      kv[17] = float(tile[r][Rotary + lane + 32]);
+      for (int j = 0; j < 16; ++j) {
+        int col = lane + j * 32;
+        if constexpr (Mixed) kv[j] = mixed_value(tile[r], col, valid[r] == 2);
+        else kv[j] = latent<Packed>(tile[r], col);
+      }
+      if constexpr (!Mixed) {
+        kv[16] = float(tile[r][Rotary + lane]);
+        kv[17] = float(tile[r][Rotary + lane + 32]);
+      }
 #pragma unroll
       for (int t = 0; t < R; ++t) {
         if (first + 8 * t >= H) continue;
         float dot = 0;
 #pragma unroll
-        for (int j = 0; j < 18; ++j) dot = fmaf(query[t][j], kv[j], dot);
+        for (int j = 0; j < Q; ++j) dot = fmaf(query[t][j], kv[j], dot);
         dot = sum_warp(dot) * scale;
         float m = fmaxf(peak[t], dot);
         float a = __expf(peak[t] - m), p = __expf(dot - m);
@@ -101,21 +125,23 @@ __global__ void mla_partial(const BF* q, const BF* hot_kv, const BF* host,
 extern "C" int mla(Stream s, const BF* q, const BF* hot_kv, const BF* host,
                    const BF* stage, const int* route, float* parts, float* out,
                    float* lse, int* stats, int B, int H, int K, int hot,
-                   int cold, int width, int direct, int group, float scale) {
+                   int cold, int width, int direct, int group, float scale, const float* sink) {
   int splits = (K + kSplit - 1) / kSplit;
   dim3 grid(splits, (H + group - 1) / group, B);
-#define MLA_TILE(P, R) mla_partial<P, R><<<grid, kThreads, 0, s>>>( \
+#define MLA_TILE(P, R, M) mla_partial<P, R, M><<<grid, kThreads, 0, s>>>( \
     q, hot_kv, host, stage, route, parts, H, K, hot, cold, stats, direct, scale)
-#define MLA_GROUP(P) switch (group) { \
-  case 8: MLA_TILE(P, 1); break; \
-  case 16: MLA_TILE(P, 2); break; \
-  case 32: MLA_TILE(P, 4); break; \
+#define MLA_GROUP(P, M) switch (group) { \
+  case 8: MLA_TILE(P, 1, M); break; \
+  case 16: MLA_TILE(P, 2, M); break; \
+  case 32: MLA_TILE(P, 4, M); break; \
   default: return int(cudaErrorInvalidValue); }
-  if (width == 576) { MLA_GROUP(false) }
-  else if (width == 328) { MLA_GROUP(true) }
+  if (width == 576) { MLA_GROUP(false, false) }
+  else if (width == 328) { MLA_GROUP(true, false) }
+  else if (width == 144 && sink) { MLA_GROUP(false, true) }
   else return int(cudaErrorInvalidValue);
 #undef MLA_GROUP
 #undef MLA_TILE
-  combine<512><<<B * H, 512, 0, s>>>(parts, out, lse, splits);
+  if (sink) combine<512, true><<<B * H, 512, 0, s>>>(parts, out, lse, splits, sink, H);
+  else combine<512><<<B * H, 512, 0, s>>>(parts, out, lse, splits);
   return int(cudaGetLastError());
 }
