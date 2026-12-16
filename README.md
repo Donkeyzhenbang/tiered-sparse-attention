@@ -62,7 +62,7 @@ The caller supplies logical selections as physical IDs. For dense MLA pass every
 
 ### Real weights and paged serving
 
-[Reproduce the layer test and run the experimental vLLM bridge](docs/serving.md). The local [V2-Lite-Chat layer 0 results](benchmarks/results/v2) use published weights, three context lengths and four staging budgets. The serving bridge retains a full device KV cache for native prefill and comparison. The repository does not claim end-to-end validation or net server memory savings from this layer test.
+[Reproduce the layer test and run the experimental vLLM bridge](docs/serving.md). The local [V2-Lite-Chat layer 0 results](benchmarks/results/v2) use published weights, three context lengths and four staging budgets. The [V3.2 layer 0 fixture](docs/serving.md#reproduce-v32-sparse-selections) uses checkpoint indexer weights with synthetic token IDs, 128 heads and 2,048 selected positions. Full deduplicated staging was the fastest host-backed path in all three contexts. The serving bridge retains a full device KV cache for native prefill and comparison. The repository does not claim end-to-end validation or net server memory savings from this layer test.
 
 ## Cross-head reuse
 

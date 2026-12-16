@@ -14,6 +14,28 @@ The [V2-Lite-Chat script](../benchmarks/v2_layer.py) requests about 30 MB of byt
 
 The [local results](../benchmarks/results/v2) compare four budgets against two calculations. The absorbed FP32 reference checks the CUDA operation. Separately, expanded BF16 K/V projections and the final output projection measure differences introduced by reordering and rounding. Across the three lengths the largest latent absolute error was below 8e-6. Minimum projected cosine was above 0.99999. These measurements cover layer 0 only. V2-Lite uses dense MLA. Every visible position is included.
 
+## Reproduce V3.2 sparse selections
+
+```sh
+for n in 4096 8192 16384; do
+  python -m benchmarks.v32_layer --tokens "$n" || exit 1
+done
+```
+
+The [sparse fixture](../benchmarks/v32_layer.py) reads roughly 200 MiB from the [pinned DeepSeek-V3.2 checkpoint](https://huggingface.co/deepseek-ai/DeepSeek-V3.2/tree/a7e62ac04ecb2c0a54d736dc46601c5606cf10a6). Only the first 512 embedding rows and layer 0 attention, normalization and indexer weights are needed. Cache files stay local. Synthetic token IDs exercise four consecutive causal query positions at the end of each sequence.
+
+The PyTorch implementation follows the [published model](https://huggingface.co/deepseek-ai/DeepSeek-V3.2/blob/a7e62ac04ecb2c0a54d736dc46601c5606cf10a6/inference/model.py). It computes the 64-head indexer with split-half rotary features, normalized Hadamard rotation, E4M3 round trips and weighted ReLU scores. It selects 2,048 unique causal positions per query. Projections use dequantized FP32 arithmetic, so individual index decisions near ties can differ from the original FP8 kernels. No independent parity claim is made for the indexer. The 128-head MLA uses interleaved rotary features. The first 512 context positions are hot. Selected IDs are checked against dense on-device FP32 recomputation with the same selections masked in. The output projection is also compared.
+
+[RTX 4060 Ti results](../benchmarks/results/v32) in µs for the attention operator only. Each column is a median of ten 20-replay graph blocks with alternating order. Inputs repeat within a case. Indexer, projection, prompt processing and server overhead are excluded.
+
+| Context | GPU only | Direct | First 128 | Fanout 128 | Fanout 512 | Full |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4096 | 802.00 | 1756.59 | 1794.89 | 1801.78 | 1595.26 | 932.33 |
+| 8192 | 801.63 | 1787.00 | 1764.02 | 1774.68 | 1638.04 | 961.25 |
+| 16384 | 802.43 | 1810.08 | 1777.30 | 1793.71 | 1687.08 | 959.33 |
+
+Across these cases the maximum absolute latent error was below 7e-8. Maximum absolute error is specific to this layer and input magnitude. The 128-row policy offered no consistent win over direct reads. A 512-row budget helped modestly, while full deduplicated staging won among host-backed modes. Four groups of 32 heads still issue repeated logical reads for unstaged positions. These controls use the same local kernel throughout. They do not measure the full 685B model.
+
 ## Experimental serving integration
 
 The optional plugin instruments the [vLLM 0.13.0 Triton MLA backend](https://github.com/vllm-project/vllm/blob/v0.13.0/vllm/v1/attention/backends/mla/triton_mla.py) inside the worker process. It is dormant by default. This interface is private and version specific. Use an isolated validation environment, one GPU, local loopback, unquantized BF16 KV, eager execution and single-token decode. Keep speculation, DCP, remote transfers, prefix caching and worker restarts disabled for the initial experiment.

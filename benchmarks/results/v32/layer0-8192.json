@@ -1,0 +1,190 @@
+{
+  "replays_per_round": 20,
+  "revision": "a7e62ac04ecb2c0a54d736dc46601c5606cf10a6",
+  "device": "NVIDIA GeForce RTX 4060 Ti",
+  "torch": "2.10.0+cu128",
+  "layer": 0,
+  "tokens": 8192,
+  "query_positions": [
+    8188,
+    8189,
+    8190,
+    8191
+  ],
+  "topk": 2048,
+  "hot_rows": 512,
+  "seed": 17,
+  "token_source": "synthetic IDs",
+  "scale": 0.1352337788608801,
+  "index_sha256": "a7577d0abe52b01cf3dfe49e348789f854537f55e8e1f458e75962fdb6446d85",
+  "results": [
+    {
+      "policy": "device",
+      "budget": 0,
+      "plan_bytes": 17860624,
+      "round_us": [
+        801.57,
+        801.64,
+        801.84,
+        803.43,
+        801.64,
+        801.58,
+        801.54,
+        802.15,
+        801.52,
+        801.62
+      ],
+      "stats": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_abs_latent": 5.21540641784668e-08,
+      "max_abs_lse": 3.814697265625e-06,
+      "projected_cosine_min": 0.9999999403953552,
+      "projected_relative_l2": 7.750973600195721e-05,
+      "median_us": 801.63
+    },
+    {
+      "policy": "direct",
+      "budget": 0,
+      "plan_bytes": 17860624,
+      "round_us": [
+        1785.45,
+        1819.14,
+        1855.49,
+        1786.81,
+        1783.09,
+        1782.94,
+        1781.71,
+        1787.19,
+        1790.57,
+        1791.41
+      ],
+      "stats": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_abs_latent": 5.21540641784668e-08,
+      "max_abs_lse": 3.814697265625e-06,
+      "projected_cosine_min": 0.9999999403953552,
+      "projected_relative_l2": 7.750973600195721e-05,
+      "median_us": 1787.0
+    },
+    {
+      "policy": "first",
+      "budget": 128,
+      "plan_bytes": 18174480,
+      "round_us": [
+        1763.48,
+        1764.51,
+        1833.78,
+        1762.03,
+        1778.05,
+        1763.53,
+        1763.27,
+        1765.93,
+        1858.97,
+        1756.4
+      ],
+      "stats": [
+        2848,
+        7687,
+        343,
+        0
+      ],
+      "max_abs_latent": 5.21540641784668e-08,
+      "max_abs_lse": 3.814697265625e-06,
+      "projected_cosine_min": 0.9999999403953552,
+      "projected_relative_l2": 7.750973600195721e-05,
+      "median_us": 1764.02
+    },
+    {
+      "policy": "fanout",
+      "budget": 128,
+      "plan_bytes": 18207252,
+      "round_us": [
+        1796.39,
+        1771.09,
+        1760.29,
+        1768.54,
+        1773.19,
+        1775.45,
+        1785.23,
+        1773.91,
+        1778.38,
+        1806.8
+      ],
+      "stats": [
+        2848,
+        7687,
+        512,
+        0
+      ],
+      "max_abs_latent": 5.21540641784668e-08,
+      "max_abs_lse": 3.814697265625e-06,
+      "projected_cosine_min": 0.9999999403953552,
+      "projected_relative_l2": 7.750973600195721e-05,
+      "median_us": 1774.68
+    },
+    {
+      "policy": "fanout",
+      "budget": 512,
+      "plan_bytes": 18460692,
+      "round_us": [
+        1638.71,
+        1631.69,
+        1635.94,
+        1636.1,
+        1638.91,
+        1637.37,
+        1640.96,
+        1646.38,
+        1644.22,
+        1629.49
+      ],
+      "stats": [
+        2848,
+        7687,
+        2048,
+        0
+      ],
+      "max_abs_latent": 5.21540641784668e-08,
+      "max_abs_lse": 3.814697265625e-06,
+      "projected_cosine_min": 0.9999999403953552,
+      "projected_relative_l2": 7.750973600195721e-05,
+      "median_us": 1638.04
+    },
+    {
+      "policy": "full",
+      "budget": 7680,
+      "plan_bytes": 23158800,
+      "round_us": [
+        972.29,
+        962.3,
+        960.26,
+        962.76,
+        959.7,
+        959.54,
+        984.05,
+        961.33,
+        961.13,
+        961.18
+      ],
+      "stats": [
+        2848,
+        7687,
+        7687,
+        0
+      ],
+      "max_abs_latent": 5.21540641784668e-08,
+      "max_abs_lse": 3.814697265625e-06,
+      "projected_cosine_min": 0.9999999403953552,
+      "projected_relative_l2": 7.750973600195721e-05,
+      "median_us": 961.25
+    }
+  ]
+}

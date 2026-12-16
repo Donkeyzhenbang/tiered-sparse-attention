@@ -1,0 +1,190 @@
+{
+  "replays_per_round": 20,
+  "revision": "a7e62ac04ecb2c0a54d736dc46601c5606cf10a6",
+  "device": "NVIDIA GeForce RTX 4060 Ti",
+  "torch": "2.10.0+cu128",
+  "layer": 0,
+  "tokens": 16384,
+  "query_positions": [
+    16380,
+    16381,
+    16382,
+    16383
+  ],
+  "topk": 2048,
+  "hot_rows": 512,
+  "seed": 17,
+  "token_source": "synthetic IDs",
+  "scale": 0.1352337788608801,
+  "index_sha256": "899c418196a0788381660a429b00386dafdad9a58a6aea23c34ed2720d33ef01",
+  "results": [
+    {
+      "policy": "device",
+      "budget": 0,
+      "plan_bytes": 17860624,
+      "round_us": [
+        803.93,
+        802.82,
+        801.38,
+        801.43,
+        834.2,
+        802.05,
+        801.73,
+        803.06,
+        801.54,
+        803.28
+      ],
+      "stats": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_abs_latent": 4.470348358154297e-08,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_cosine_min": 0.9999998807907104,
+      "projected_relative_l2": 5.540817255678121e-06,
+      "median_us": 802.43
+    },
+    {
+      "policy": "direct",
+      "budget": 0,
+      "plan_bytes": 17860624,
+      "round_us": [
+        1810.37,
+        1809.97,
+        1808.44,
+        1810.18,
+        1807.19,
+        1808.64,
+        1816.97,
+        1818.11,
+        1924.54,
+        1804.84
+      ],
+      "stats": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "max_abs_latent": 4.470348358154297e-08,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_cosine_min": 0.9999998807907104,
+      "projected_relative_l2": 5.540817255678121e-06,
+      "median_us": 1810.08
+    },
+    {
+      "policy": "first",
+      "budget": 128,
+      "plan_bytes": 18174480,
+      "round_us": [
+        1773.97,
+        1793.23,
+        1828.04,
+        1776.93,
+        1768.29,
+        1773.52,
+        1767.12,
+        1792.1,
+        1783.37,
+        1777.66
+      ],
+      "stats": [
+        2826,
+        7832,
+        339,
+        0
+      ],
+      "max_abs_latent": 4.470348358154297e-08,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_cosine_min": 0.9999998807907104,
+      "projected_relative_l2": 5.540817255678121e-06,
+      "median_us": 1777.3
+    },
+    {
+      "policy": "fanout",
+      "budget": 128,
+      "plan_bytes": 18207252,
+      "round_us": [
+        1782.07,
+        1788.83,
+        1849.96,
+        1798.59,
+        1784.06,
+        1785.09,
+        1822.14,
+        1780.92,
+        1802.18,
+        1804.44
+      ],
+      "stats": [
+        2826,
+        7832,
+        512,
+        0
+      ],
+      "max_abs_latent": 4.470348358154297e-08,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_cosine_min": 0.9999998807907104,
+      "projected_relative_l2": 5.540817255678121e-06,
+      "median_us": 1793.71
+    },
+    {
+      "policy": "fanout",
+      "budget": 512,
+      "plan_bytes": 18460692,
+      "round_us": [
+        1696.26,
+        1685.25,
+        1682.7,
+        1688.58,
+        1686.63,
+        1686.43,
+        1687.53,
+        1686.02,
+        1699.17,
+        1713.91
+      ],
+      "stats": [
+        2826,
+        7832,
+        2048,
+        0
+      ],
+      "max_abs_latent": 4.470348358154297e-08,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_cosine_min": 0.9999998807907104,
+      "projected_relative_l2": 5.540817255678121e-06,
+      "median_us": 1687.08
+    },
+    {
+      "policy": "full",
+      "budget": 8192,
+      "plan_bytes": 23496720,
+      "round_us": [
+        958.65,
+        959.33,
+        958.36,
+        959.33,
+        958.0,
+        960.46,
+        958.4,
+        959.48,
+        960.46,
+        959.54
+      ],
+      "stats": [
+        2826,
+        7832,
+        7832,
+        0
+      ],
+      "max_abs_latent": 4.470348358154297e-08,
+      "max_abs_lse": 1.9073486328125e-06,
+      "projected_cosine_min": 0.9999998807907104,
+      "projected_relative_l2": 5.540817255678121e-06,
+      "median_us": 959.33
+    }
+  ]
+}
