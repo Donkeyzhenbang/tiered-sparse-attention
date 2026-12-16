@@ -45,8 +45,7 @@ def _library(arch):
     lib = ct.CDLL(str(so))
     ptr, num = ct.c_void_p, ct.c_int
     lib.mapped.argtypes = [ptr, ct.POINTER(ptr)]
-    lib.plan.argtypes = [ptr] * 8 + [num] * 6
-    lib.stage_rows.argtypes = [ptr] * 10 + [num] * 5
+    lib.plan.argtypes = [ptr] * 11 + [num] * 7
     lib.attention.argtypes = [ptr] * 10 + [num] * 7
     return lib
 
@@ -117,7 +116,6 @@ class TieredAttention:
             raise ValueError("set the current CUDA device to the hot pool device")
         self.device = hot.device
         self.hot, self.cold = hot, cold
-        self._pool_state = self._storage()
         self.batch, self.heads, self.topk, self.d = batch, heads, topk, d
         self.budget = budget
         self.policy = policy if budget else "direct"
@@ -140,17 +138,31 @@ class TieredAttention:
         self.lse = alloc(batch, heads, dtype=torch.float32)
         if budget:
             self.keys = alloc(self.table)
-            self.score = alloc(self.table, dtype=torch.int64)
+            self.counts = alloc(self.table)
             self.slots = alloc(self.table)
             self.tags = alloc(batch, topk)
             if self.policy == "fanout":
-                self.values = alloc(budget, dtype=torch.int64)
-                self.indices = alloc(budget, dtype=torch.int64)
+                self.hist = alloc(n + 1)
+
+        self._initial_state = self._storage()
 
     def _storage(self):
-        return tuple(
-            (p.data_ptr(), p.shape, p.stride(), p.dtype, p.device)
-            for p in (self.hot, self.cold)
+        # Never launch with a resized tensor or a modified capacity. In a
+        # captured graph callers must keep the same storage alive on replay.
+        config = (
+            self.batch,
+            self.heads,
+            self.topk,
+            self.d,
+            self.table,
+            self.budget,
+            self.policy,
+            self.device,
+            self.host.value,
+        )
+        tensors = tuple(x for x in vars(self).values() if isinstance(x, torch.Tensor))
+        return config, tuple(
+            (p.data_ptr(), p.shape, p.stride(), p.dtype, p.device) for p in tensors
         )
 
     @property
@@ -166,9 +178,9 @@ class TieredAttention:
         b, h, k, d = self.batch, self.heads, self.topk, self.d
         if (
             self.device.index != torch.cuda.current_device()
-            or self._storage() != self._pool_state
+            or self._storage() != self._initial_state
         ):
-            raise ValueError("device or KV storage changed since plan creation")
+            raise ValueError("device, config or storage changed since plan creation")
         _validate(q, (b, h, d), self.device, torch.bfloat16)
         _validate(ids, (b, k), self.device, torch.int32)
         s = torch.cuda.current_stream().cuda_stream
@@ -177,51 +189,27 @@ class TieredAttention:
         route = ids
         if self.budget:
             self.keys.fill_(-1)
-            self.score.zero_()
+            self.counts.zero_()
             self.slots.fill_(-1)
             self.admitted.fill_(-1)
-            ranked = self.policy == "fanout"
+            hist = self.hist.zero_().data_ptr() if self.policy == "fanout" else None
             _check(
                 self.lib.plan(
                     s,
                     ids.data_ptr(),
                     self.keys.data_ptr(),
-                    self.score.data_ptr(),
+                    self.counts.data_ptr(),
                     self.tags.data_ptr(),
                     self.slots.data_ptr(),
                     self.admitted.data_ptr(),
                     self.stats.data_ptr(),
-                    b * k,
-                    hot,
-                    cold,
-                    self.table,
-                    self.budget,
-                    ranked,
-                )
-            )
-            order = None
-            if ranked:
-                torch.topk(
-                    self.score,
-                    self.budget,
-                    sorted=False,
-                    out=(self.values, self.indices),
-                )
-                order = self.indices.data_ptr()
-            _check(
-                self.lib.stage_rows(
-                    s,
-                    order,
-                    self.keys.data_ptr(),
-                    self.score.data_ptr(),
-                    self.tags.data_ptr(),
-                    self.slots.data_ptr(),
-                    self.admitted.data_ptr(),
-                    self.stats.data_ptr(),
+                    hist,
                     self.host,
                     self.stage.data_ptr(),
                     b * k,
                     hot,
+                    cold,
+                    self.table,
                     self.budget,
                     2 * d,
                     2 if h <= 8 else 1,

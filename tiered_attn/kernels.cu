@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
+#include <cub/block/block_scan.cuh>
 #include <climits>
 #include <cmath>
 #include <cstdint>
 
 using BF = __nv_bfloat16;
-using Score = unsigned long long;
 using Stream = cudaStream_t;
 
 constexpr int kThreads = 256;
@@ -17,7 +17,7 @@ constexpr int kSplit = 128;
 // The hash table has room for twice as many keys as there are references.
 // Keys are published atomically. No thread reads a count until the next launch.
 __global__ void classify(const int* ids, int n, int hot, int cold, int mask,
-                         int* keys, Score* score, int* tags, int* stats) {
+                         int* keys, int* counts, int* tags, int* stats) {
   int i = blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= n) return;
   int row = ids[i];
@@ -31,14 +31,15 @@ __global__ void classify(const int* ids, int n, int hot, int cold, int mask,
     return;
   }
   int c = row - hot;
-  unsigned h = (unsigned(c) * 2654435761u) & mask;
+  // Fold high page bits down before masking for strided row IDs.
+  unsigned h = unsigned(c);
+  h = (h ^ (h >> 16)) * 0x7feb352du;
+  h = (h ^ (h >> 15)) * 0x846ca68bu;
+  h = (h ^ (h >> 16)) & mask;
   while (true) {
     int old = atomicCAS(keys + h, -1, c);
     if (old == -1 || old == c) {
-      // Packed score sorts by descending frequency then ascending physical ID.
-      Score delta = 1ull << 32;
-      if (old == -1) delta += unsigned(INT_MAX - c);
-      atomicAdd(score + h, delta);
+      atomicAdd(counts + h, 1);
       tags[i] = ~int(h);
       return;
     }
@@ -48,30 +49,52 @@ __global__ void classify(const int* ids, int n, int hot, int cold, int mask,
 
 // Identical metadata for the two bounded policies. In "first" mode a unique
 // key is admitted in atomic reservation order, independent of its frequency.
-__global__ void admit(const int* keys, const Score* score, int* slots,
-                      int* admitted, int* stats, int size, int budget, bool ranked) {
+__global__ void admit(const int* keys, const int* counts, int* slots,
+                      int* admitted, int* stats, int size, int budget, int* hist) {
   int h = blockIdx.x * blockDim.x + threadIdx.x;
   if (h >= size || keys[h] < 0) return;
   int slot = atomicAdd(stats, 1);
-  const int freq = int(score[h] >> 32);
+  const int freq = counts[h];
   atomicAdd(stats + 1, freq);
-  if (!ranked && slot < budget) {
+  if (hist) {
+    atomicAdd(hist + freq, 1);
+    atomicMax(hist, freq);  // bucket zero holds the maximum observed count
+  } else if (slot < budget) {
     slots[h] = slot;
     admitted[slot] = keys[h];
     atomicAdd(stats + 2, freq);
   }
 }
 
-__global__ void select_ranked(const int64_t* indices, const int* keys,
-                              const Score* score, int* slots, int* admitted,
-                              int* stats, int budget, int min_freq) {
-  int i = blockIdx.x * blockDim.x + threadIdx.x;
-  if (i >= budget) return;
-  int h = int(indices[i]);
-  if (keys[h] < 0 || int(score[h] >> 32) < min_freq) return;
-  slots[h] = i;
-  admitted[i] = keys[h];
-  atomicAdd(stats + 2, int(score[h] >> 32));
+// Turn the frequency histogram into starting slots in descending count order.
+// Visit only populated range [min_freq, max_freq], including counts > 256.
+// Ties reserve distinct slots atomically. A different tie winner cannot change
+// attention order: the original route is read in place after remapping.
+__global__ void offsets(int* hist, int min_freq) {
+  using Scan = cub::BlockScan<int, kThreads>;
+  __shared__ typename Scan::TempStorage scratch;
+  int base = 0;
+  for (int top = hist[0]; top >= min_freq; top -= kThreads) {
+    int f = top - int(threadIdx.x);
+    int count = f >= min_freq ? hist[f] : 0;
+    int before, total;
+    Scan(scratch).ExclusiveSum(count, before, total);
+    if (f >= min_freq) hist[f] = base + before;
+    base += total;
+    __syncthreads();
+  }
+}
+
+__global__ void select_ranked(int* hist, const int* keys, const int* counts,
+                              int* slots, int* admitted, int* stats, int size,
+                              int budget, int min_freq) {
+  int h = blockIdx.x * blockDim.x + threadIdx.x;
+  if (h >= size || counts[h] < min_freq) return;
+  int slot = atomicAdd(hist + counts[h], 1);
+  if (slot >= budget) return;
+  slots[h] = slot;
+  admitted[slot] = keys[h];
+  atomicAdd(stats + 2, counts[h]);
 }
 
 __global__ void remap(int* tags, const int* keys, const int* slots, int n, int hot) {
@@ -191,20 +214,16 @@ extern "C" int mapped(void* host, void** device) {
   return int(cudaHostGetDevicePointer(device, host, 0));
 }
 
-extern "C" int plan(Stream s, const int* ids, int* keys, Score* score, int* tags,
-                    int* slots, int* admitted, int* stats, int n, int hot,
-                    int cold, int size, int budget, int ranked) {
-  classify<<<blocks(n), kThreads, 0, s>>>(ids, n, hot, cold, size - 1, keys, score, tags, stats);
-  admit<<<blocks(size), kThreads, 0, s>>>(keys, score, slots, admitted, stats, size, budget, ranked);
-  return int(cudaGetLastError());
-}
-
-extern "C" int stage_rows(Stream s, const int64_t* indices, const int* keys,
-                          const Score* score, int* tags, int* slots, int* admitted,
-                          int* stats, const BF* host, BF* stage,
-                          int n, int hot, int budget, int width, int min_freq) {
-  if (indices)
-    select_ranked<<<blocks(budget), kThreads, 0, s>>>(indices, keys, score, slots, admitted, stats, budget, min_freq);
+extern "C" int plan(Stream s, const int* ids, int* keys, int* counts, int* tags,
+                    int* slots, int* admitted, int* stats, int* hist,
+                    const BF* host, BF* stage, int n, int hot, int cold,
+                    int size, int budget, int width, int min_freq) {
+  classify<<<blocks(n), kThreads, 0, s>>>(ids, n, hot, cold, size - 1, keys, counts, tags, stats);
+  admit<<<blocks(size), kThreads, 0, s>>>(keys, counts, slots, admitted, stats, size, budget, hist);
+  if (hist) {
+    offsets<<<1, kThreads, 0, s>>>(hist, min_freq);
+    select_ranked<<<blocks(size), kThreads, 0, s>>>(hist, keys, counts, slots, admitted, stats, size, budget, min_freq);
+  }
   remap<<<blocks(n), kThreads, 0, s>>>(tags, keys, slots, n, hot);
   gather<<<blocks(budget * 32), kThreads, 0, s>>>(host, stage, admitted, budget, width);
   return int(cudaGetLastError());

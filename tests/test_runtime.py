@@ -49,7 +49,9 @@ def check(plan, q, ids, result):
             expected = sorted(eligible, key=lambda i: (-int(counts[i]), i))[
                 : plan.budget
             ]
-            assert sorted(selected) == sorted(expected)
+            assert sorted(counts[selected].tolist()) == sorted(
+                counts[expected].tolist()
+            )
         else:
             assert len(selected) == min(plan.budget, int((counts > 0).sum()))
     else:
@@ -110,19 +112,19 @@ def test_replay(policy):
 
 
 def test_collision_and_equal_counts():
-    # Six cold IDs with the same low bits in a 32-slot table.
-    hot, cold = pool(3, 64), pool(200, 64, True)
+    # Six cold IDs with the same initial bucket in a 32-slot table.
+    hot, cold = pool(3, 64), pool(1000, 64, True)
     ids = torch.tensor(
-        [[3, 35, 67, 99, 131, 163, 163]] * 2, dtype=torch.int32, device="cuda"
+        [[3, 4, 56, 91, 227, 234, 234]] * 2, dtype=torch.int32, device="cuda"
     )
     q = torch.randn(2, 8, 64, device="cuda", dtype=bf)
     plan = TieredAttention(hot, cold, 2, 8, 7, 2)
     check(plan, q, ids, plan(q, ids))
-    assert sorted(plan.admitted.tolist()) == [0, 160]
+    assert 231 in plan.admitted.tolist()
 
 
 def test_input_contract():
-    hot, cold = pool(3, 64), pool(200, 64, True)
+    hot, cold = pool(3, 64), pool(1000, 64, True)
     with pytest.raises(ValueError, match="pinned"):
         TieredAttention(hot, torch.empty_like(cold, pin_memory=False), 1, 1, 5, 1)
     with pytest.raises(ValueError, match="budget"):
@@ -136,3 +138,42 @@ def test_input_contract():
     hot.resize_(1, 2, 64)
     with pytest.raises(ValueError, match="storage"):
         plan(q, ids)
+
+
+@pytest.mark.parametrize("budget", [1, 2, 3, 7])
+def test_scan_across_frequency_tiles(budget):
+    # Counts straddle the 256-bin boundary and have empty bins in between.
+    ids = torch.repeat_interleave(
+        torch.arange(7, dtype=torch.int32),
+        torch.tensor([769, 513, 257, 256, 255, 2, 1]),
+    )[None].cuda()
+    q = torch.randn(1, 1, 64, device="cuda", dtype=bf)
+    plan = TieredAttention(pool(0, 64), pool(7, 64, True), 1, 1, ids.size(1), budget)
+    check(plan, q, ids, plan(q, ids))
+
+
+def test_budget_changes_only_residency():
+    torch.manual_seed(17)
+    hot, cold = pool(4, 128), pool(1024, 128, True)
+    ids = torch.randint(0, 900, (8, 413), device="cuda", dtype=torch.int32)
+    ids[:, :32] = torch.arange(32, device="cuda")
+    q = torch.randn(8, 13, 128, device="cuda", dtype=bf)
+    outputs = []
+    for budget in (0, 1, 16, 128, 1024):
+        plan = TieredAttention(hot, cold, 8, 13, 413, budget)
+        result = plan(q, ids)
+        check(plan, q, ids, result)
+        outputs.append(result)
+    for out, lse in outputs[1:]:
+        assert torch.equal(out, outputs[0][0])
+        assert torch.equal(lse, outputs[0][1])
+
+
+def test_invalidated_workspace():
+    plan = TieredAttention(pool(3, 64), pool(16, 64, True), 1, 1, 5, 2)
+    plan.stage.resize_(0)
+    with pytest.raises(ValueError, match="storage"):
+        plan(
+            torch.randn(1, 1, 64, device="cuda", dtype=bf),
+            torch.zeros(1, 5, dtype=torch.int32, device="cuda"),
+        )

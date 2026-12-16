@@ -11,15 +11,15 @@ import torch
 from tiered_attn import TieredAttention
 
 
-def make_ids(b, k, budget, pattern, hot, cold):
+def make_ids(b, k, shared, pattern, hot, cold):
     # Hold the number of unique rows fixed. Concentrate extra references
     # on a few rows or spread them evenly. No within-query duplication.
     occurrences = b * k // 2
-    unique = occurrences - (b - 1) * budget
+    unique = occurrences - (b - 1) * shared
     row = torch.randperm(cold)[:unique] + hot
     if pattern == "shared":
         misses = torch.cat(
-            [row[:budget].expand(b, -1), row[budget:].view(b, -1)], dim=1
+            [row[:shared].expand(b, -1), row[shared:].view(b, -1)], dim=1
         )
     elif pattern == "even":
         misses = row[torch.arange(occurrences) % unique].view(b, -1)
@@ -63,9 +63,15 @@ def run(args):
     torch.manual_seed(args.seed)
     hot = torch.randn(4096, 2, d, dtype=torch.bfloat16, device="cuda")
     cold = torch.randn(131072, 2, d, dtype=torch.bfloat16, pin_memory=True)
-    assert (
-        k % 2 == 0 and k <= 2 * len(hot) and b * k // 2 <= len(cold) and 0 < w < k // 2
-    )
+    if not args.trace and not (
+        k % 2 == 0
+        and k <= 2 * len(hot)
+        and b * k // 2 <= len(cold)
+        and 0 < args.shared_rows < k // 2
+    ):
+        raise ValueError("invalid synthetic dimensions or --shared-rows")
+    if min(args.replays, args.rounds, w) <= 0:
+        raise ValueError("replays, rounds and budget must be positive")
     q = torch.randn(b, h, d, device="cuda", dtype=torch.bfloat16)
     ids = torch.empty(b, k, dtype=torch.int32, device="cuda")
     all_kv = torch.cat([hot, cold.cuda()])
@@ -74,7 +80,7 @@ def run(args):
         "direct": (0, "direct"),
         "first": (w, "first"),
         "fanout": (w, "fanout"),
-        "full": (b * k // 2, "first"),
+        "full": (min(b * k, len(cold)) if args.trace else b * k // 2, "first"),
     }
     ids.zero_()
     plans = {
@@ -96,19 +102,17 @@ def run(args):
         if (
             not torch.is_tensor(traces)
             or traces.ndim != 3
+            or traces.numel() == 0
             or traces.shape[1:] != (b, k)
             or traces.dtype != torch.int32
             or traces.min() < -1
             or traces.max() >= len(all_kv)
-            or ((traces >= len(hot)).sum((1, 2)) > b * k // 2).any()
         ):
-            raise ValueError(
-                "expected int32 [steps,B,K] with valid IDs and <= 50% cold references"
-            )
+            raise ValueError("expected nonempty int32 [steps,B,K] with valid IDs")
         workloads = ((str(i), step.cuda()) for i, step in enumerate(traces))
     else:
         workloads = (
-            (pat, make_ids(b, k, w, pat, len(hot), len(cold)))
+            (pat, make_ids(b, k, args.shared_rows, pat, len(hot), len(cold)))
             for pat in ["unique", "even", "shared"]
         )
     for pat, step in workloads:
@@ -172,6 +176,7 @@ if __name__ == "__main__":
         ("heads", 8),
         ("dim", 128),
         ("budget", 128),
+        ("shared-rows", 128),
         ("seed", 42),
         ("rounds", 10),
         ("replays", 40),
